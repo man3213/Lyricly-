@@ -1,0 +1,497 @@
+package com.example.service
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.PixelFormat
+import android.hardware.input.InputManager
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.LyricsState
+import com.example.data.MediaTrackInfo
+import com.example.data.OverlaySettings
+import com.example.data.PlaybackStateBus
+import com.example.data.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+class LyricsOverlayService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var windowManager: WindowManager
+    private lateinit var settingsRepo: SettingsRepository
+
+    private var lyricsView: Lyrics3DOverlayView? = null
+    private var lyricsParams: WindowManager.LayoutParams? = null
+    private var lyricsWasClickThrough: Boolean? = null
+
+    private var nowPlayingView: NowPlayingOverlayView? = null
+    private var nowPlayingParams: WindowManager.LayoutParams? = null
+    private var nowPlayingWasClickThrough: Boolean? = null
+
+    private var latestSettings: OverlaySettings = OverlaySettings()
+    private var latestTrack: MediaTrackInfo? = null
+    private var latestLyrics: LyricsState = LyricsState()
+    private var lastNotifClickThrough: Boolean? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        settingsRepo = SettingsRepository.getInstance(applicationContext)
+        createNotificationChannel()
+        startForegroundSafely()
+        PlaybackStateBus.setOverlayServiceRunning(true)
+
+        serviceScope.launch {
+            combine(
+                settingsRepo.settings,
+                PlaybackStateBus.liveTrack,
+                PlaybackStateBus.lyricsState,
+            ) { settings, track, lyrics ->
+                Triple(settings, track, lyrics)
+            }.collect { (settings, track, lyrics) ->
+                latestSettings = settings
+                latestTrack = track
+                latestLyrics = lyrics
+                syncWindows(settings, track, lyrics)
+                if (lastNotifClickThrough != settings.clickThrough) {
+                    lastNotifClickThrough = settings.clickThrough
+                    updateNotification()
+                }
+                if (!settings.lyricsWindowEnabled && !settings.showNowPlayingOverlay) {
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Re-map normalized X/Y fractions immediately on portrait <-> landscape gaming rotation.
+        syncWindows(latestSettings, latestTrack, latestLyrics)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                settingsRepo.update {
+                    it.copy(lyricsWindowEnabled = false, showNowPlayingOverlay = false, clickThrough = true)
+                }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_LOCK -> {
+                settingsRepo.update { it.copy(clickThrough = !it.clickThrough) }
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        removeLyricsWindow()
+        removeNowPlayingWindow()
+        PlaybackStateBus.setOverlayServiceRunning(false)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startForegroundSafely() {
+        val notification = buildNotification(settingsRepo.settings.value.clickThrough)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        nm.notify(NOTIFICATION_ID, buildNotification(latestSettings.clickThrough))
+    }
+
+    private fun getScreenSizePx(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+        } else {
+            val dm = resources.displayMetrics
+            dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+        }
+    }
+
+    private fun maxSafeTouchAlpha(): Float {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val im = getSystemService(Context.INPUT_SERVICE) as? InputManager
+            val systemMax = runCatching { im?.maximumObscuringOpacityForTouch ?: 0.8f }.getOrDefault(0.8f)
+            return (systemMax - 0.02f).coerceIn(0.5f, 0.78f)
+        }
+        return 1.0f
+    }
+
+    private fun computeWindowAlpha(settings: OverlaySettings): Float {
+        val desired = settings.overlayOpacity.coerceIn(0.25f, 1.0f)
+        return if (settings.clickThrough) {
+            desired.coerceAtMost(maxSafeTouchAlpha())
+        } else {
+            desired
+        }
+    }
+
+    private fun syncWindows(
+        settings: OverlaySettings,
+        track: MediaTrackInfo?,
+        lyrics: LyricsState,
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            removeLyricsWindow()
+            removeNowPlayingWindow()
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        val (screenW, screenH) = getScreenSizePx()
+        val windowAlpha = computeWindowAlpha(settings)
+
+        // 1. 3D / Flat-Paper Lyrics Overlay Window
+        val shouldShowLyricsWindow = settings.lyricsWindowEnabled &&
+            (track != null || settings.demoWhenIdle || !settings.clickThrough)
+
+        if (shouldShowLyricsWindow) {
+            // Recreate the window when toggling clickThrough so every Android OEM skin
+            // immediately rebuilds the OS input channel as truly pass-through.
+            if (lyricsView != null && lyricsWasClickThrough != settings.clickThrough) {
+                removeLyricsWindow()
+            }
+
+            val widthFactor = (settings.lyricsWidthPct / 100f).coerceIn(0.5f, 1.45f)
+            val scaleFactor = settings.overlayScale.coerceIn(0.55f, 1.45f)
+            val squashFactor = settings.paperSquashY.coerceIn(0.45f, 1.2f)
+            val baseW = (300f * density * widthFactor * scaleFactor).roundToInt()
+                .coerceIn((150f * density).roundToInt(), screenW)
+            val baseH = (156f * density * (0.55f + 0.45f * squashFactor) * scaleFactor).roundToInt()
+                .coerceIn((78f * density).roundToInt(), (screenH * 0.65f).roundToInt())
+
+            val posX = ((screenW * settings.lyricsXFrac) - baseW / 2f).roundToInt()
+                .coerceIn((-baseW * 0.25f).roundToInt(), (screenW - baseW * 0.75f).roundToInt())
+            val posY = ((screenH * settings.lyricsYFrac) - baseH / 2f).roundToInt()
+                .coerceIn((-baseH * 0.2f).roundToInt(), (screenH - baseH * 0.8f).roundToInt())
+
+            val view = lyricsView ?: Lyrics3DOverlayView(this).also { v ->
+                val lp = buildWindowParams(
+                    widthPx = baseW,
+                    heightPx = baseH,
+                    posX = posX,
+                    posY = posY,
+                    clickThrough = settings.clickThrough,
+                    alwaysOnTop = settings.alwaysOnTop,
+                    alpha = windowAlpha,
+                )
+                configureTouchHandling(v, lp, settings.clickThrough, isLyricsWindow = true)
+                windowManager.addView(v, lp)
+                lyricsView = v
+                lyricsParams = lp
+                lyricsWasClickThrough = settings.clickThrough
+            }
+
+            lyricsParams?.let { lp ->
+                lp.width = baseW
+                lp.height = baseH
+                lp.x = posX
+                lp.y = posY
+                lp.alpha = windowAlpha
+                lp.flags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
+            view.updateState(
+                newSettings = settings,
+                newTrack = track,
+                newLyrics = lyrics,
+                windowControlsAlpha = true,
+                repositionMode = !settings.clickThrough,
+            )
+        } else {
+            removeLyricsWindow()
+        }
+
+        // 2. Now Playing Overlay Window
+        val shouldShowNowPlaying = settings.showNowPlayingOverlay &&
+            (track != null || settings.demoWhenIdle || !settings.clickThrough)
+
+        if (shouldShowNowPlaying) {
+            if (nowPlayingView != null && nowPlayingWasClickThrough != settings.clickThrough) {
+                removeNowPlayingWindow()
+            }
+
+            val scale = settings.overlayScale.coerceIn(0.65f, 1.3f)
+            val npW = (300f * density * scale).roundToInt().coerceAtMost(screenW)
+            val npH = (100f * density * scale).roundToInt()
+            val posX = ((screenW * settings.nowPlayingXFrac) - npW / 2f).roundToInt()
+                .coerceIn(0, (screenW - npW).coerceAtLeast(0))
+            val posY = ((screenH * settings.nowPlayingYFrac) - npH / 2f).roundToInt()
+                .coerceIn(0, (screenH - npH).coerceAtLeast(0))
+
+            val view = nowPlayingView ?: NowPlayingOverlayView(this).also { v ->
+                val lp = buildWindowParams(
+                    widthPx = npW,
+                    heightPx = npH,
+                    posX = posX,
+                    posY = posY,
+                    clickThrough = settings.clickThrough,
+                    alwaysOnTop = settings.alwaysOnTop,
+                    alpha = windowAlpha,
+                )
+                configureTouchHandling(v, lp, settings.clickThrough, isLyricsWindow = false)
+                windowManager.addView(v, lp)
+                nowPlayingView = v
+                nowPlayingParams = lp
+                nowPlayingWasClickThrough = settings.clickThrough
+            }
+
+            nowPlayingParams?.let { lp ->
+                lp.width = npW
+                lp.height = npH
+                lp.x = posX
+                lp.y = posY
+                lp.alpha = windowAlpha
+                lp.flags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
+            view.updateState(settings, track)
+        } else {
+            removeNowPlayingWindow()
+        }
+    }
+
+    private fun buildWindowParams(
+        widthPx: Int,
+        heightPx: Int,
+        posX: Int,
+        posY: Int,
+        clickThrough: Boolean,
+        alwaysOnTop: Boolean,
+        alpha: Float,
+    ): WindowManager.LayoutParams {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        return WindowManager.LayoutParams(
+            widthPx,
+            heightPx,
+            type,
+            computeWindowFlags(clickThrough, alwaysOnTop),
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = posX
+            y = posY
+            this.alpha = alpha
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
+    private fun computeWindowFlags(clickThrough: Boolean, alwaysOnTop: Boolean): Int {
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (clickThrough) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (alwaysOnTop && !clickThrough) {
+            flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        return flags
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun configureTouchHandling(
+        view: View,
+        params: WindowManager.LayoutParams,
+        clickThrough: Boolean,
+        isLyricsWindow: Boolean,
+    ) {
+        if (clickThrough) {
+            view.isClickable = false
+            view.isFocusable = false
+            view.isFocusableInTouchMode = false
+            view.setOnTouchListener(null)
+            return
+        }
+
+        view.isClickable = true
+        view.isFocusable = false
+        var initialX = 0
+        var initialY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+
+        view.setOnTouchListener { _, event ->
+            if (settingsRepo.settings.value.clickThrough) return@setOnTouchListener false
+            val (screenW, screenH) = getScreenSizePx()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val minX = (-params.width * 0.25f).roundToInt()
+                    val maxX = (screenW - params.width * 0.75f).roundToInt()
+                    val minY = (-params.height * 0.2f).roundToInt()
+                    val maxY = (screenH - params.height * 0.8f).roundToInt()
+                    params.x = (initialX + (event.rawX - initialTouchX).toInt()).coerceIn(minX, maxX)
+                    params.y = (initialY + (event.rawY - initialTouchY).toInt()).coerceIn(minY, maxY)
+                    runCatching { windowManager.updateViewLayout(view, params) }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val centerFracX = ((params.x + params.width / 2f) / screenW.toFloat()).coerceIn(0.05f, 0.95f)
+                    val centerFracY = ((params.y + params.height / 2f) / screenH.toFloat()).coerceIn(0.04f, 0.96f)
+                    settingsRepo.update {
+                        if (isLyricsWindow) {
+                            it.copy(
+                                lyricsXFrac = centerFracX,
+                                lyricsYFrac = centerFracY,
+                                lyricsOffsetX = params.x,
+                                lyricsOffsetY = params.y,
+                            )
+                        } else {
+                            it.copy(
+                                nowPlayingXFrac = centerFracX,
+                                nowPlayingYFrac = centerFracY,
+                                nowPlayingOffsetX = params.x,
+                                nowPlayingOffsetY = params.y,
+                            )
+                        }
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun removeLyricsWindow() {
+        lyricsView?.let { runCatching { windowManager.removeView(it) } }
+        lyricsView = null
+        lyricsParams = null
+        lyricsWasClickThrough = null
+    }
+
+    private fun removeNowPlayingWindow() {
+        nowPlayingView?.let { runCatching { windowManager.removeView(it) } }
+        nowPlayingView = null
+        nowPlayingParams = null
+        nowPlayingWasClickThrough = null
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.overlay_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = getString(R.string.overlay_channel_desc)
+                setShowBadge(false)
+            }
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(isLockedPassThrough: Boolean): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val toggleLockIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, LyricsOverlayService::class.java).setAction(ACTION_TOGGLE_LOCK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, LyricsOverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val lockActionLabel = if (isLockedPassThrough) {
+            getString(R.string.overlay_action_move)
+        } else {
+            getString(R.string.overlay_action_lock)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_lyricly)
+            .setContentTitle(getString(R.string.overlay_notif_title))
+            .setContentText(
+                if (isLockedPassThrough) getString(R.string.overlay_notif_text)
+                else "Geser lirik ke posisi pilihan, lalu ketuk Kunci Sentuhan"
+            )
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .addAction(0, lockActionLabel, toggleLockIntent)
+            .addAction(0, getString(R.string.overlay_action_stop), stopIntent)
+            .build()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "lyricly_overlay_channel"
+        const val NOTIFICATION_ID = 4201
+        const val ACTION_STOP = "com.example.lyricly.ACTION_STOP_OVERLAY"
+        const val ACTION_TOGGLE_LOCK = "com.example.lyricly.ACTION_TOGGLE_LOCK"
+
+        fun sync(context: Context, settings: OverlaySettings) {
+            val wantsAny = settings.lyricsWindowEnabled || settings.showNowPlayingOverlay
+            val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+            val intent = Intent(context, LyricsOverlayService::class.java)
+            if (wantsAny && canOverlay) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } else {
+                context.stopService(intent)
+            }
+        }
+    }
+}

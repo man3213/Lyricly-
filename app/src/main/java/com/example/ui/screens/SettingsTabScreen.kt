@@ -1,0 +1,422 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.AccentPreset
+import com.example.data.AppBackgroundPreset
+import com.example.data.AppLanguage
+import com.example.data.LyricsEntryEntity
+import com.example.data.OverlaySettings
+import com.example.data.PermissionStatus
+import com.example.ui.AppStrings
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioSwitchRow
+import com.example.ui.theme.LocalStudioColors
+import com.example.ui.theme.SpotifyGreen
+import com.example.ui.theme.YouTubeRed
+
+@Composable
+fun SettingsTabScreen(
+    settings: OverlaySettings,
+    permissions: PermissionStatus,
+    customLyrics: List<LyricsEntryEntity>,
+    strings: AppStrings,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationListener: () -> Unit,
+    onRequestPostNotifications: () -> Unit,
+    onOpenSpotify: () -> Unit,
+    onOpenYouTubeMusic: () -> Unit,
+    onResetPositions: () -> Unit,
+    onDeleteCustomLyrics: (String) -> Unit,
+    onUpdateSettings: ((OverlaySettings) -> OverlaySettings) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val studio = LocalStudioColors.current
+    val isId = settings.language == AppLanguage.ID
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = strings.tabSettings,
+            style = MaterialTheme.typography.headlineSmall,
+            color = studio.textPrimary,
+        )
+
+        SectionHeader(strings.backgroundTheme)
+        StudioCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppBackgroundPreset.entries.forEach { bg ->
+                    val selected = settings.backgroundPreset == bg
+                    Surface(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onUpdateSettings { it.copy(backgroundPreset = bg) } }
+                            .testTag("settings_bg_${bg.name.lowercase()}"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = bg.swatchColor,
+                        border = BorderStroke(
+                            width = if (selected) 2.5.dp else 1.dp,
+                            color = if (selected) studio.accent else studio.border,
+                        ),
+                    ) {
+                        Text(
+                            text = if (isId) bg.labelId else bg.labelEn,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (bg.isLight) Color(0xFF172130) else Color(0xFFF3F7FC),
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = strings.accentTheme,
+                style = MaterialTheme.typography.titleSmall,
+                color = studio.textPrimary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AccentPreset.entries.forEach { preset ->
+                    val selected = settings.accentPreset == preset
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onUpdateSettings { it.copy(accentPreset = preset) } }
+                            .testTag("settings_accent_${preset.name.lowercase()}"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(preset.color)
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) studio.textPrimary else studio.border,
+                                    shape = CircleShape,
+                                ),
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (isId) preset.labelId else preset.labelEn,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) studio.textPrimary else studio.textMuted,
+                        )
+                    }
+                }
+            }
+        }
+
+        SectionHeader(strings.permissionsTitle)
+        StudioCard(contentPadding = PaddingValues(14.dp)) {
+            PermissionRow(
+                icon = Icons.Rounded.Layers,
+                title = strings.permOverlayTitle,
+                description = strings.permOverlayDesc,
+                granted = permissions.hasOverlayPermission,
+                strings = strings,
+                onGrant = onRequestOverlayPermission,
+                testTag = "grant_overlay_button",
+            )
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = studio.borderSubtle)
+            Spacer(Modifier.height(10.dp))
+            PermissionRow(
+                icon = Icons.Rounded.MusicNote,
+                title = strings.permNotifAccessTitle,
+                description = strings.permNotifAccessDesc,
+                granted = permissions.hasNotificationListenerPermission,
+                strings = strings,
+                onGrant = onRequestNotificationListener,
+                testTag = "grant_listener_button",
+            )
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = studio.borderSubtle)
+            Spacer(Modifier.height(10.dp))
+            PermissionRow(
+                icon = Icons.Rounded.NotificationsActive,
+                title = strings.permPostNotifTitle,
+                description = strings.permPostNotifDesc,
+                granted = permissions.hasPostNotificationPermission,
+                strings = strings,
+                onGrant = onRequestPostNotifications,
+                testTag = "grant_post_notif_button",
+            )
+        }
+
+        SectionHeader(strings.musicSourcesTitle)
+        StudioCard {
+            StudioSwitchRow(
+                label = strings.detectSpotify,
+                checked = settings.detectSpotify,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(detectSpotify = v) } },
+                testTag = "detect_spotify_switch",
+            )
+            StudioSwitchRow(
+                label = strings.detectYouTubeMusic,
+                checked = settings.detectYouTubeMusic,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(detectYouTubeMusic = v) } },
+                testTag = "detect_ytmusic_switch",
+            )
+            StudioSwitchRow(
+                label = strings.detectOtherPlayers,
+                checked = settings.detectOtherPlayers,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(detectOtherPlayers = v) } },
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSpotify,
+                    modifier = Modifier.weight(1f).testTag("open_spotify_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, SpotifyGreen.copy(alpha = 0.55f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = SpotifyGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.openSpotify, color = SpotifyGreen)
+                }
+                OutlinedButton(
+                    onClick = onOpenYouTubeMusic,
+                    modifier = Modifier.weight(1f).testTag("open_ytmusic_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, YouTubeRed.copy(alpha = 0.55f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = Color(0xFFFF6B7A),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.openYtMusic, color = Color(0xFFFF6B7A))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = studio.borderSubtle)
+            Spacer(Modifier.height(8.dp))
+            StudioSwitchRow(
+                label = strings.autoFetchLyrics,
+                subtitle = strings.autoFetchLyricsDesc,
+                checked = settings.autoFetchLyrics,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoFetchLyrics = v) } },
+            )
+            StudioSwitchRow(
+                label = strings.autoStartOverlay,
+                subtitle = strings.autoStartOverlayDesc,
+                checked = settings.demoWhenIdle,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(demoWhenIdle = v) } },
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onResetPositions,
+                modifier = Modifier.fillMaxWidth().testTag("reset_positions_button"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, studio.border),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = studio.textPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(strings.resetPositions, color = studio.textPrimary)
+            }
+        }
+
+        SectionHeader(strings.savedLyricsTitle)
+        StudioCard {
+            if (customLyrics.isEmpty()) {
+                Text(
+                    text = strings.savedLyricsEmpty,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = studio.textMuted,
+                )
+            } else {
+                customLyrics.forEachIndexed { idx, entry ->
+                    if (idx > 0) {
+                        HorizontalDivider(color = studio.borderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = studio.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = entry.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = studio.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { onDeleteCustomLyrics(entry.songKey) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.deleteLabel,
+                                tint = studio.accentBright,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = strings.versionFooter,
+            style = MaterialTheme.typography.labelSmall,
+            color = studio.textMuted,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    granted: Boolean,
+    strings: AppStrings,
+    onGrant: () -> Unit,
+    testTag: String,
+) {
+    val studio = LocalStudioColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (granted) studio.successBg else studio.inputBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
+                contentDescription = null,
+                tint = if (granted) studio.successText else studio.accentBright,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = studio.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (granted) studio.successBg else studio.warningBg,
+                    border = BorderStroke(1.dp, if (granted) studio.successBorder else Color.Transparent),
+                ) {
+                    Text(
+                        text = if (granted) strings.statusGranted else strings.statusRequired,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                        color = if (granted) studio.successText else studio.warningText,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = studio.textMuted,
+            )
+        }
+        if (!granted) {
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = onGrant,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = studio.accent),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.testTag(testTag),
+            ) {
+                Text(strings.grantButton, style = MaterialTheme.typography.labelLarge, color = studio.onAccent)
+            }
+        }
+    }
+}

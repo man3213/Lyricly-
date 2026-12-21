@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_bg">#FF1D2C3F</color>
+    <color name="lyricly_blue">#FF2F80ED</color>
+    <color name="crimson_accent">#FFF01D24</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

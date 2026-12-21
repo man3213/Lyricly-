@@ -1,0 +1,8 @@
+{
+  "name": "Lyricly",
+  "description": "3D floating lyrics and Now Playing overlay studio with automatic Spotify and YouTube Music detection, Tilt 3D perspective, Torn Notes animations, and synced LRC editing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

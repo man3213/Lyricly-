@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Lyricly</string>
+    <string name="notification_listener_label">Lyricly Music Detection</string>
+    <string name="overlay_channel_name">Lyricly Active Overlay</string>
+    <string name="overlay_channel_desc">Keeps 3D lyrics and Now Playing overlays active over Spotify and YouTube Music.</string>
+    <string name="overlay_notif_title">Lyricly overlay active</string>
+    <string name="overlay_notif_text">Syncing 3D lyrics with Spotify &amp; YouTube Music</string>
+    <string name="overlay_action_stop">Hide</string>
+    <string name="overlay_action_move">Move</string>
+    <string name="overlay_action_lock">Lock Touch</string>
+</resources>
