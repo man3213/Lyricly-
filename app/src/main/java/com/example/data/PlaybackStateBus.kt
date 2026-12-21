@@ -123,11 +123,14 @@ object PlaybackStateBus {
     }
 
     fun interpolatedPositionMs(track: MediaTrackInfo): Long {
+        val maxDur = if (track.durationMs > 5_000L) track.durationMs else Long.MAX_VALUE
         if (!track.isPlaying || track.positionUpdateElapsedMs <= 0L) {
-            return track.positionMs.coerceIn(0L, track.durationMs.coerceAtLeast(1L))
+            return track.positionMs.coerceIn(0L, maxDur)
         }
-        val delta = (SystemClock.elapsedRealtime() - track.positionUpdateElapsedMs).coerceAtLeast(0L)
-        val raw = track.positionMs + (delta * track.playbackSpeed.coerceAtLeast(0.5f)).toLong()
-        return raw.coerceIn(0L, track.durationMs.coerceAtLeast(1L))
+        val rawDelta = SystemClock.elapsedRealtime() - track.positionUpdateElapsedMs
+        val delta = if (rawDelta in 0L..86_400_000L) rawDelta else 0L
+        val speed = track.playbackSpeed.takeIf { it in 0.25f..4f } ?: 1f
+        val raw = track.positionMs + (delta * speed).toLong()
+        return raw.coerceIn(0L, maxDur)
     }
 }

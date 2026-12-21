@@ -64,6 +64,12 @@ enum class LyricFontStyle(val labelEn: String, val labelId: String) {
     EXPRESSIVE_BOLD("Syne Bold", "Syne Bold"),
 }
 
+enum class LyricTextAlign(val labelEn: String, val labelId: String) {
+    LEFT("Left", "Kiri"),
+    CENTER("Center", "Tengah"),
+    RIGHT("Right", "Kanan"),
+}
+
 enum class AppBackgroundPreset(
     val labelEn: String,
     val labelId: String,
@@ -201,6 +207,7 @@ data class OverlaySettings(
     val perspectivePct: Float = 100f,
     val paperSquashY: Float = 1.0f,
     val lyricsWidthPct: Float = 100f,
+    val textAlign: LyricTextAlign = LyricTextAlign.CENTER,
     // Now Playing Overlay
     val nowPlayingLayout: NowPlayingLayout = NowPlayingLayout.VINYL,
     val flipHorizontal: Boolean = false,

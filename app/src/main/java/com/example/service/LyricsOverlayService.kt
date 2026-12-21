@@ -194,8 +194,8 @@ class LyricsOverlayService : Service() {
             val squashFactor = settings.paperSquashY.coerceIn(0.45f, 1.2f)
             val baseW = (300f * density * widthFactor * scaleFactor).roundToInt()
                 .coerceIn((150f * density).roundToInt(), screenW)
-            val baseH = (156f * density * (0.55f + 0.45f * squashFactor) * scaleFactor).roundToInt()
-                .coerceIn((78f * density).roundToInt(), (screenH * 0.65f).roundToInt())
+            val baseH = (196f * density * (0.60f + 0.40f * squashFactor) * scaleFactor).roundToInt()
+                .coerceIn((96f * density).roundToInt(), (screenH * 0.70f).roundToInt())
 
             val posX = ((screenW * settings.lyricsXFrac) - baseW / 2f).roundToInt()
                 .coerceIn((-baseW * 0.25f).roundToInt(), (screenW - baseW * 0.75f).roundToInt())

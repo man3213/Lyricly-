@@ -63,8 +63,8 @@ object LrcParser {
 
         val sorted = parsed.sortedBy { it.first }
         return sorted.mapIndexed { index, (startMs, rawText) ->
-            val nextStart = sorted.getOrNull(index + 1)?.first ?: (startMs + 4_200L)
-            val lineDuration = (nextStart - startMs).coerceIn(1_100L, 12_000L)
+            val nextStart = sorted.getOrNull(index + 1)?.first ?: (startMs + 4_800L)
+            val lineDuration = (nextStart - startMs).coerceIn(900L, 16_000L)
             val enhancedMatches = wordRegex.findAll(rawText).toList()
 
             val words: List<LyricWord>

@@ -1,6 +1,10 @@
 package com.example.data
 
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -120,66 +124,84 @@ class MultiSourceLyricsClient(
     private val lrcLibApi: LrcLibApi,
 ) {
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
         .build()
 
-    suspend fun findBestLyrics(track: MediaTrackInfo): LyricsSearchResult? {
+    suspend fun findBestLyrics(track: MediaTrackInfo): LyricsSearchResult? = coroutineScope {
         val cleanTitle = TrackNormalizer.cleanTitle(track.title)
         val coreTitle = TrackNormalizer.coreTitle(track.title)
         val fullArtist = track.artist.trim()
         val primaryArtist = TrackNormalizer.primaryArtist(fullArtist)
         val durationSec = if (track.durationMs > 5_000L) (track.durationMs / 1000L).toInt() else null
 
-        // 1a. LRCLIB exact lookup (title + artist + album + duration)
-        tryGetLrcLib(fullArtist, cleanTitle, track.album.takeIf { it.isNotBlank() }, durationSec)?.let {
-            if (it.isSynced) return it
+        // Launch primary sources IN PARALLEL to eliminate sequential network waterfall delay!
+        val exactLrcLibJob = async(Dispatchers.IO) {
+            tryGetLrcLib(fullArtist, cleanTitle, track.album.takeIf { it.isNotBlank() }, durationSec)
+                ?: if (primaryArtist.isNotBlank()) {
+                    tryGetLrcLib(primaryArtist, coreTitle, null, durationSec)
+                } else {
+                    null
+                }
         }
-        // 1b. LRCLIB clean lookup without album (Spotify edition/Single album tags often cause misses!)
-        val cleanGetCandidate = if (primaryArtist.isNotBlank()) {
-            tryGetLrcLib(primaryArtist, coreTitle, null, durationSec)
+        val searchLrcLibJob = async(Dispatchers.IO) {
+            val lrcLibCandidates = mutableListOf<LrcLibTrackResponse>()
+            runCatching {
+                lrcLibCandidates.addAll(lrcLibApi.searchLyrics(cleanTitle, primaryArtist.takeIf { it.isNotBlank() }))
+            }
+            if (lrcLibCandidates.none { !it.syncedLyrics.isNullOrBlank() }) {
+                val q = listOf(coreTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
+                if (q.isNotBlank()) {
+                    runCatching { lrcLibCandidates.addAll(lrcLibApi.searchFreeText(q)) }
+                }
+            }
+            pickBestLrcLib(lrcLibCandidates.distinctBy { it.id ?: it.hashCode().toLong() }, track)
+        }
+        val netEaseJob = async(Dispatchers.IO) {
+            runCatching { searchNetEase(coreTitle, primaryArtist, track.durationMs) }.getOrNull()
+        }
+
+        // Return the earliest high-quality synced LRC immediately!
+        val exactResult = exactLrcLibJob.await()
+        if (exactResult != null && exactResult.isSynced) {
+            searchLrcLibJob.cancel()
+            netEaseJob.cancel()
+            return@coroutineScope exactResult
+        }
+
+        val searchResult = searchLrcLibJob.await()
+        if (searchResult != null && searchResult.isSynced) {
+            netEaseJob.cancel()
+            return@coroutineScope searchResult
+        }
+
+        val netEaseResult = netEaseJob.await()
+        if (netEaseResult != null && netEaseResult.isSynced) {
+            return@coroutineScope netEaseResult
+        }
+
+        // Fallback: broader LRCLIB title-only search if nothing synced yet
+        val broadResult = if (coreTitle.length >= 3) {
+            withContext(Dispatchers.IO) {
+                val list = runCatching { lrcLibApi.searchFreeText(coreTitle) }.getOrDefault(emptyList())
+                pickBestLrcLib(list, track)
+            }
         } else {
             null
         }
-        if (cleanGetCandidate != null && cleanGetCandidate.isSynced) return cleanGetCandidate
+        if (broadResult != null && broadResult.isSynced) return@coroutineScope broadResult
 
-        // 1c. LRCLIB structured search + free-text search (great for Indonesian, K-Pop, J-Pop, Western, Latin)
-        val lrcLibCandidates = mutableListOf<LrcLibTrackResponse>()
-        runCatching {
-            lrcLibCandidates.addAll(lrcLibApi.searchLyrics(cleanTitle, primaryArtist.takeIf { it.isNotBlank() }))
-        }
-        if (lrcLibCandidates.none { !it.syncedLyrics.isNullOrBlank() }) {
-            runCatching {
-                val q = listOf(coreTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
-                if (q.isNotBlank()) lrcLibCandidates.addAll(lrcLibApi.searchFreeText(q))
+        // Best plain lyrics found across all sources
+        exactResult ?: searchResult ?: netEaseResult ?: broadResult ?: run {
+            if (primaryArtist.isNotBlank() && coreTitle.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { fetchLyricsOvh(primaryArtist, coreTitle) }.getOrNull()
+                }
+            } else {
+                null
             }
         }
-        if (lrcLibCandidates.none { !it.syncedLyrics.isNullOrBlank() } && coreTitle.length >= 3) {
-            runCatching {
-                lrcLibCandidates.addAll(lrcLibApi.searchFreeText(coreTitle))
-            }
-        }
-
-        val bestLrcLib = pickBestLrcLib(lrcLibCandidates.distinctBy { it.id ?: it.hashCode().toLong() }, track)
-        if (bestLrcLib != null && bestLrcLib.isSynced) return bestLrcLib
-
-        // 2. NetEase Cloud Music public API — huge Indonesian, J-Pop, K-Pop, Mandarin, Thai, Vietnamese, Anime, OST & global synced LRC catalog!
-        val netEaseResult = runCatching {
-            searchNetEase(coreTitle, primaryArtist, track.durationMs)
-        }.getOrNull()
-        if (netEaseResult != null && netEaseResult.isSynced) return netEaseResult
-
-        // 3. Best plain lyrics found so far (LRCLIB or NetEase)
-        if (bestLrcLib != null) return bestLrcLib
-        if (cleanGetCandidate != null) return cleanGetCandidate
-        if (netEaseResult != null) return netEaseResult
-
-        // 4. Lyrics.ovh fallback for plain lyrics
-        if (primaryArtist.isNotBlank() && coreTitle.isNotBlank()) {
-            runCatching { fetchLyricsOvh(primaryArtist, coreTitle) }.getOrNull()?.let { return it }
-        }
-
-        return null
     }
 
     suspend fun searchInteractive(query: String): List<LyricsSearchResult> {

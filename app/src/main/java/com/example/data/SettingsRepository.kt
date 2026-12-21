@@ -56,6 +56,7 @@ class SettingsRepository private constructor(context: Context) {
             perspectivePct = prefs.getFloat("perspectivePct", 100f),
             paperSquashY = prefs.getFloat("paperSquashY", 1.0f),
             lyricsWidthPct = prefs.getFloat("lyricsWidthPct", 100f),
+            textAlign = enumOrDefault(prefs.getString("textAlign", null), LyricTextAlign.CENTER),
             nowPlayingLayout = enumOrDefault(
                 prefs.getString("nowPlayingLayout", null),
                 NowPlayingLayout.VINYL,
@@ -115,6 +116,7 @@ class SettingsRepository private constructor(context: Context) {
             .putFloat("perspectivePct", s.perspectivePct)
             .putFloat("paperSquashY", s.paperSquashY)
             .putFloat("lyricsWidthPct", s.lyricsWidthPct)
+            .putString("textAlign", s.textAlign.name)
             .putString("nowPlayingLayout", s.nowPlayingLayout.name)
             .putBoolean("flipHorizontal", s.flipHorizontal)
             .putBoolean("showNowPlayingOverlay", s.showNowPlayingOverlay)

@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -9,6 +10,7 @@ class LyricsRepository private constructor(
     private val dao: LyricsDao,
     private val multiClient: MultiSourceLyricsClient,
 ) {
+    private val memoryCache = LruCache<String, LyricsState>(48)
     val customLyrics: Flow<List<LyricsEntryEntity>> = dao.observeCustomLyrics()
 
     suspend fun loadLyricsForTrack(
@@ -30,6 +32,13 @@ class LyricsRepository private constructor(
             return@withContext DemoCatalog.sampleLyricsState()
         }
 
+        // 0. Instant 0ms in-memory hit for previously loaded songs
+        if (!forceRefreshOnline) {
+            memoryCache.get(track.songKey)?.let { cachedMem ->
+                if (cachedMem.lines.isNotEmpty()) return@withContext cachedMem
+            }
+        }
+
         // 1. Custom user edits always take priority unless user explicitly requests online refresh
         val cached = dao.getBySongKey(track.songKey)
         if (!forceRefreshOnline && cached != null) {
@@ -38,13 +47,15 @@ class LyricsRepository private constructor(
                 cached.isSynced -> LyricsLoadStatus.SYNCED_ONLINE
                 else -> LyricsLoadStatus.PLAIN_ONLINE
             }
-            return@withContext LyricsState(
+            val loaded = LyricsState(
                 songKey = track.songKey,
                 lines = LrcParser.parse(cached.rawLrc, track.durationMs),
                 rawLrc = cached.rawLrc,
                 status = status,
                 provider = if (cached.isCustomEdited) "Custom" else "Cache",
             )
+            if (loaded.lines.isNotEmpty()) memoryCache.put(track.songKey, loaded)
+            return@withContext loaded
         }
 
         if (!autoFetchOnline && !forceRefreshOnline) {
@@ -64,13 +75,15 @@ class LyricsRepository private constructor(
                     isSynced = result.isSynced,
                 )
             )
-            LyricsState(
+            val loaded = LyricsState(
                 songKey = track.songKey,
                 lines = LrcParser.parse(result.rawLrc, track.durationMs),
                 rawLrc = result.rawLrc,
                 status = if (result.isSynced) LyricsLoadStatus.SYNCED_ONLINE else LyricsLoadStatus.PLAIN_ONLINE,
                 provider = result.provider,
             )
+            if (loaded.lines.isNotEmpty()) memoryCache.put(track.songKey, loaded)
+            loaded
         } else {
             LyricsState(
                 songKey = track.songKey,
@@ -98,13 +111,15 @@ class LyricsRepository private constructor(
                     isSynced = result.isSynced,
                 )
             )
-            LyricsState(
+            val applied = LyricsState(
                 songKey = track.songKey,
                 lines = LrcParser.parse(result.rawLrc, track.durationMs),
                 rawLrc = result.rawLrc,
                 status = LyricsLoadStatus.CUSTOM_SAVED,
                 provider = result.provider,
             )
+            memoryCache.put(track.songKey, applied)
+            applied
         }
 
     suspend fun saveCustomLyrics(track: MediaTrackInfo, rawLrc: String): LyricsState =
@@ -121,16 +136,19 @@ class LyricsRepository private constructor(
                     isSynced = isSynced,
                 )
             )
-            LyricsState(
+            val saved = LyricsState(
                 songKey = track.songKey,
                 lines = LrcParser.parse(trimmed, track.durationMs),
                 rawLrc = trimmed,
                 status = LyricsLoadStatus.CUSTOM_SAVED,
                 provider = "Custom",
             )
+            memoryCache.put(track.songKey, saved)
+            saved
         }
 
     suspend fun deleteCustomLyrics(songKey: String) = withContext(Dispatchers.IO) {
+        memoryCache.remove(songKey)
         dao.deleteBySongKey(songKey)
     }
 

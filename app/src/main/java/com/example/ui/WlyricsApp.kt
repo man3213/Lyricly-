@@ -657,6 +657,7 @@ private fun StudioPreviewPanel(
                         lyricsState = lyricsState,
                         positionMs = positionMs,
                         strings = strings,
+                        track = track,
                     )
                 }
             }

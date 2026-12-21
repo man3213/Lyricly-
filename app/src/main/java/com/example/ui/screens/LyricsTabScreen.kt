@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.TouchApp
@@ -38,6 +41,7 @@ import com.example.data.AppLanguage
 import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LyricAnimationStyle
+import com.example.data.LyricTextAlign
 import com.example.data.OverlaySettings
 import com.example.ui.AppStrings
 import com.example.ui.components.SectionHeader
@@ -159,7 +163,58 @@ fun LyricsTabScreen(
                     testTag = "lyrics_pos_y_slider",
                 )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = strings.textAlignLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = studio.textPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LyricTextAlign.entries.forEach { align ->
+                        val selected = settings.textAlign == align
+                        val (label, icon) = when (align) {
+                            LyricTextAlign.LEFT -> strings.alignLeft to Icons.AutoMirrored.Rounded.FormatAlignLeft
+                            LyricTextAlign.CENTER -> strings.alignCenter to Icons.Rounded.FormatAlignCenter
+                            LyricTextAlign.RIGHT -> strings.alignRight to Icons.AutoMirrored.Rounded.FormatAlignRight
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .clickable { onUpdateSettings { it.copy(textAlign = align) } }
+                                .testTag("lyric_align_${align.name.lowercase()}"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) studio.accent else studio.inputBg,
+                            border = BorderStroke(1.dp, if (selected) studio.accent else studio.border),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (selected) studio.onAccent else studio.textSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) studio.onAccent else studio.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
 
                 Button(
                     onClick = { onUpdateSettings { it.copy(clickThrough = !it.clickThrough) } },
