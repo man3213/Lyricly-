@@ -54,7 +54,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.DemoCatalog
 import com.example.data.LrcParser
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsSearchResult
@@ -67,7 +66,7 @@ import com.example.ui.theme.LocalStudioColors
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditLyricsSheet(
-    track: MediaTrackInfo,
+    track: MediaTrackInfo?,
     lyricsState: LyricsState,
     currentPositionMs: Long,
     strings: AppStrings,
@@ -85,8 +84,8 @@ fun EditLyricsSheet(
     var editorText by remember(lyricsState.songKey, lyricsState.rawLrc) {
         mutableStateOf(lyricsState.rawLrc)
     }
-    var searchQuery by remember(track.songKey) {
-        mutableStateOf("${track.title} ${track.artist}".trim())
+    var searchQuery by remember(track?.songKey) {
+        mutableStateOf(if (track != null) "${track.title} ${track.artist}".trim() else "")
     }
     var hasSearched by remember { mutableStateOf(false) }
 
@@ -136,7 +135,7 @@ fun EditLyricsSheet(
                         color = studio.textPrimary,
                     )
                     Text(
-                        text = "${track.title} • ${track.artist} ($statusText)",
+                        text = if (track != null) "${track.title} • ${track.artist} ($statusText)" else statusText,
                         style = MaterialTheme.typography.bodySmall,
                         color = studio.textSecondary,
                         maxLines = 2,
@@ -279,6 +278,7 @@ fun EditLyricsSheet(
                 }
                 OutlinedButton(
                     onClick = onFetchOnline,
+                    enabled = track != null,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, studio.border),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -287,14 +287,6 @@ fun EditLyricsSheet(
                     Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(strings.fetchOnline, style = MaterialTheme.typography.labelLarge)
-                }
-                OutlinedButton(
-                    onClick = { editorText = DemoCatalog.sampleLrc },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, studio.border),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(strings.loadSample, style = MaterialTheme.typography.labelLarge)
                 }
             }
 

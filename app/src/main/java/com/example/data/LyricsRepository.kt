@@ -18,20 +18,6 @@ class LyricsRepository private constructor(
         autoFetchOnline: Boolean,
         forceRefreshOnline: Boolean = false,
     ): LyricsState = withContext(Dispatchers.IO) {
-        if (!track.isLiveSession && !forceRefreshOnline) {
-            val saved = dao.getBySongKey(track.songKey)
-            if (saved != null && saved.isCustomEdited) {
-                return@withContext LyricsState(
-                    songKey = track.songKey,
-                    lines = LrcParser.parse(saved.rawLrc, track.durationMs),
-                    rawLrc = saved.rawLrc,
-                    status = LyricsLoadStatus.CUSTOM_SAVED,
-                    provider = "Custom",
-                )
-            }
-            return@withContext DemoCatalog.sampleLyricsState()
-        }
-
         // 0. Instant 0ms in-memory hit for previously loaded songs
         if (!forceRefreshOnline) {
             memoryCache.get(track.songKey)?.let { cachedMem ->

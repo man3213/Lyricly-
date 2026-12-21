@@ -1,13 +1,12 @@
 package com.example.ui
 
 import android.app.Application
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.DemoCatalog
 import com.example.data.LyricsEntryEntity
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsRepository
+import com.example.data.LyricsSearchResult
 import com.example.data.LyricsState
 import com.example.data.MediaTrackInfo
 import com.example.data.OverlaySettings
@@ -20,7 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -35,6 +33,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<OverlaySettings> = settingsRepo.settings
     val permissions: StateFlow<PermissionStatus> = PlaybackStateBus.permissions
     val lyricsState: StateFlow<LyricsState> = PlaybackStateBus.lyricsState
+    val activeTrack: StateFlow<MediaTrackInfo?> = PlaybackStateBus.liveTrack
     val customLyrics: StateFlow<List<LyricsEntryEntity>> = lyricsRepo.customLyrics
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -50,65 +49,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showEditLyricsSheet = MutableStateFlow(false)
     val showEditLyricsSheet: StateFlow<Boolean> = _showEditLyricsSheet.asStateFlow()
 
-    private val _demoIsPlaying = MutableStateFlow(true)
-    private val _demoPositionMs = MutableStateFlow(0L)
     private val _clockPositionMs = MutableStateFlow(0L)
     val clockPositionMs: StateFlow<Long> = _clockPositionMs.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    private val _onlineSearchResults = MutableStateFlow<List<com.example.data.LyricsSearchResult>>(emptyList())
-    val onlineSearchResults: StateFlow<List<com.example.data.LyricsSearchResult>> = _onlineSearchResults.asStateFlow()
+    private val _onlineSearchResults = MutableStateFlow<List<LyricsSearchResult>>(emptyList())
+    val onlineSearchResults: StateFlow<List<LyricsSearchResult>> = _onlineSearchResults.asStateFlow()
 
     private val _isSearchingOnline = MutableStateFlow(false)
     val isSearchingOnline: StateFlow<Boolean> = _isSearchingOnline.asStateFlow()
 
-    val activeTrack: StateFlow<MediaTrackInfo> = combine(
-        PlaybackStateBus.liveTrack,
-        _demoIsPlaying,
-        _demoPositionMs,
-    ) { live, demoPlaying, demoPos ->
-        live ?: DemoCatalog.sampleTrack(positionMs = demoPos, isPlaying = demoPlaying)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        DemoCatalog.sampleTrack(),
-    )
-
     init {
         refreshPermissions()
-        // Smooth 60fps interpolated timeline clock for live preview
+        // Smooth live playback clock driven strictly by the active Android MediaSession (zero demo clock!)
         viewModelScope.launch {
-            var lastTick = SystemClock.elapsedRealtime()
             while (true) {
-                val now = SystemClock.elapsedRealtime()
-                val delta = (now - lastTick).coerceIn(0L, 100L)
-                lastTick = now
-
                 val live = PlaybackStateBus.liveTrack.value
                 if (live != null) {
                     _clockPositionMs.value = PlaybackStateBus.interpolatedPositionMs(live)
+                    delay(if (live.isPlaying) {
+                        if (settings.value.tornNotes60Fps) 16L else 33L
+                    } else {
+                        120L
+                    })
                 } else {
-                    if (_demoIsPlaying.value) {
-                        val next = (_demoPositionMs.value + delta) % 44_000L
-                        _demoPositionMs.value = next
-                    }
-                    _clockPositionMs.value = _demoPositionMs.value
-                }
-                delay(if (settings.value.tornNotes60Fps) 16L else 33L)
-            }
-        }
-
-        // Only restore sample lyrics when genuinely idle (no live session!)
-        viewModelScope.launch {
-            PlaybackStateBus.liveTrack.collect { live ->
-                if (live == null) {
-                    val sample = DemoCatalog.sampleTrack()
-                    val loaded = lyricsRepo.loadLyricsForTrack(sample, autoFetchOnline = false)
-                    if (PlaybackStateBus.liveTrack.value == null) {
-                        PlaybackStateBus.updateLyricsState(loaded)
-                    }
+                    if (_clockPositionMs.value != 0L) _clockPositionMs.value = 0L
+                    delay(180L)
                 }
             }
         }
@@ -181,30 +149,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePlayPause() {
-        if (!PlaybackStateBus.togglePlayPause()) {
-            _demoIsPlaying.value = !_demoIsPlaying.value
-        }
+        PlaybackStateBus.togglePlayPause()
     }
 
     fun skipNext() {
-        if (!PlaybackStateBus.skipNext()) {
-            _demoPositionMs.value = (_demoPositionMs.value + 3_600L) % 44_000L
-        }
+        PlaybackStateBus.skipNext()
     }
 
     fun skipPrevious() {
-        if (!PlaybackStateBus.skipPrevious()) {
-            _demoPositionMs.value = (_demoPositionMs.value - 3_600L).let {
-                if (it < 0L) 0L else it
-            }
-        }
+        PlaybackStateBus.skipPrevious()
     }
 
     fun saveCustomLyrics(rawLrc: String) {
-        val track = activeTrack.value
+        val track = activeTrack.value ?: return
         viewModelScope.launch {
             val saved = lyricsRepo.saveCustomLyrics(track, rawLrc)
-            if (activeTrack.value.songKey == track.songKey) {
+            if (activeTrack.value?.songKey == track.songKey) {
                 PlaybackStateBus.updateLyricsState(saved)
             }
             _showEditLyricsSheet.value = false
@@ -212,7 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun fetchLyricsOnline() {
-        val track = activeTrack.value
+        val track = activeTrack.value ?: return
         viewModelScope.launch {
             PlaybackStateBus.updateLyricsState(
                 LyricsState(songKey = track.songKey, lines = emptyList(), rawLrc = "", status = LyricsLoadStatus.LOADING)
@@ -222,7 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 autoFetchOnline = true,
                 forceRefreshOnline = true,
             )
-            if (activeTrack.value.songKey == track.songKey) {
+            if (activeTrack.value?.songKey == track.songKey) {
                 PlaybackStateBus.updateLyricsState(fetched)
             }
         }
@@ -237,11 +197,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun applySearchResult(result: com.example.data.LyricsSearchResult) {
-        val track = activeTrack.value
+    fun applySearchResult(result: LyricsSearchResult) {
+        val track = activeTrack.value ?: return
         viewModelScope.launch {
             val applied = lyricsRepo.applySearchResult(track, result)
-            if (activeTrack.value.songKey == track.songKey) {
+            if (activeTrack.value?.songKey == track.songKey) {
                 PlaybackStateBus.updateLyricsState(applied)
             }
             _showEditLyricsSheet.value = false
@@ -251,14 +211,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCustomLyrics(songKey: String) {
         viewModelScope.launch {
             lyricsRepo.deleteCustomLyrics(songKey)
-            if (activeTrack.value.songKey == songKey) {
-                val reloaded = lyricsRepo.loadLyricsForTrack(activeTrack.value, autoFetchOnline = true)
-                PlaybackStateBus.updateLyricsState(reloaded)
+            val current = activeTrack.value
+            if (current != null && current.songKey == songKey) {
+                val reloaded = lyricsRepo.loadLyricsForTrack(current, autoFetchOnline = true)
+                if (activeTrack.value?.songKey == songKey) {
+                    PlaybackStateBus.updateLyricsState(reloaded)
+                }
             }
         }
     }
 
     fun resetCurrentTrackLyrics() {
-        deleteCustomLyrics(activeTrack.value.songKey)
+        val track = activeTrack.value ?: return
+        deleteCustomLyrics(track.songKey)
     }
 }

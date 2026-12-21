@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.core.content.ContextCompat
 import com.example.service.MusicNotificationListenerService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,7 @@ object PlaybackStateBus {
     private val _liveTrack = MutableStateFlow<MediaTrackInfo?>(null)
     val liveTrack: StateFlow<MediaTrackInfo?> = _liveTrack.asStateFlow()
 
-    private val _lyricsState = MutableStateFlow(DemoCatalog.sampleLyricsState())
+    private val _lyricsState = MutableStateFlow(LyricsState())
     val lyricsState: StateFlow<LyricsState> = _lyricsState.asStateFlow()
 
     private val _permissions = MutableStateFlow(PermissionStatus())
@@ -120,6 +121,9 @@ object PlaybackStateBus {
             hasNotificationListenerPermission = listenerGranted,
             hasPostNotificationPermission = postNotifGranted,
         )
+        if (listenerGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching { NotificationListenerService.requestRebind(listenerComponent) }
+        }
     }
 
     fun interpolatedPositionMs(track: MediaTrackInfo): Long {

@@ -13,7 +13,6 @@ import android.os.SystemClock
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.data.DemoCatalog
 import com.example.data.LrcParser
 import com.example.data.MediaTrackInfo
 import com.example.data.MusicSource
@@ -33,7 +32,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.argb(120, 120, 48, 54)
+        color = Color.argb(120, 67, 93, 124)
     }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = ResourcesCompat.getFont(context, R.font.space_grotesk) ?: Typeface.DEFAULT_BOLD
@@ -62,15 +61,12 @@ class NowPlayingOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val density = resources.displayMetrics.density
-        val track = liveTrack ?: if (settings.demoWhenIdle) DemoCatalog.sampleTrack() else return
+        val track = liveTrack ?: return
         val elapsedSec = (SystemClock.elapsedRealtime() - startTimeMs) / 1000f
 
-        val posMs = if (track.isLiveSession) {
-            PlaybackStateBus.interpolatedPositionMs(track)
-        } else {
-            ((SystemClock.elapsedRealtime() - startTimeMs + 184_000L) % track.durationMs.coerceAtLeast(1L))
-        }
-        val progress = (posMs.toFloat() / track.durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        val posMs = PlaybackStateBus.interpolatedPositionMs(track)
+        val safeDur = if (track.durationMs > 5_000L) track.durationMs else 1L
+        val progress = (posMs.toFloat() / safeDur).coerceIn(0f, 1f)
 
         val alpha = (settings.overlayOpacity * 255f).toInt().coerceIn(50, 255)
         val accent = settings.accentPreset.argb
@@ -86,7 +82,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         if (!settings.noBox) {
             val isPill = settings.nowPlayingLayout == NowPlayingLayout.MINIMAL_PILL
             val r = if (isPill) rect.height() / 2f else radius
-            bgPaint.color = Color.argb((alpha * 0.92f).toInt(), 22, 13, 14)
+            bgPaint.color = Color.argb((alpha * 0.92f).toInt(), 22, 30, 43)
             canvas.drawRoundRect(rect, r, r, bgPaint)
             borderPaint.strokeWidth = 1.2f * density
             borderPaint.alpha = (alpha * 0.7f).toInt()

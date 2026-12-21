@@ -418,7 +418,7 @@ fun AlbumArtworkImage(
 
 @Composable
 fun NowPlayingControllerCard(
-    track: MediaTrackInfo,
+    track: MediaTrackInfo?,
     strings: AppStrings,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -427,6 +427,7 @@ fun NowPlayingControllerCard(
     modifier: Modifier = Modifier,
 ) {
     val studio = LocalStudioColors.current
+    val hasTrack = track != null
     StudioCard(
         modifier = modifier,
         contentPadding = PaddingValues(12.dp),
@@ -436,8 +437,8 @@ fun NowPlayingControllerCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AlbumArtworkImage(
-                bitmap = track.albumArt,
-                contentDescription = track.title,
+                bitmap = track?.albumArt,
+                contentDescription = track?.title ?: strings.waitingMusic,
                 modifier = Modifier
                     .size(48.dp)
                     .clip(RoundedCornerShape(10.dp))
@@ -446,24 +447,33 @@ fun NowPlayingControllerCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = track.title,
+                    text = track?.title ?: strings.waitingMusic,
                     style = MaterialTheme.typography.titleMedium,
-                    color = studio.textPrimary,
+                    color = if (hasTrack) studio.textPrimary else studio.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "${strings.byArtistPrefix}${track.artist}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = studio.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    SourceBadgePill(track.source, strings)
+                    if (track != null) {
+                        Text(
+                            text = if (track.artist.isNotBlank()) "${strings.byArtistPrefix}${track.artist}" else track.source.displayName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = studio.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        SourceBadgePill(track.source, strings)
+                    } else {
+                        Text(
+                            text = "Spotify • YouTube Music",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = studio.textMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -476,49 +486,56 @@ fun NowPlayingControllerCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onPrevious,
+                    enabled = hasTrack,
                     modifier = Modifier.testTag("transport_prev_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = "Previous track",
-                        tint = studio.textPrimary,
+                        tint = if (hasTrack) studio.textPrimary else studio.textMuted,
                         modifier = Modifier.size(22.dp),
                     )
                 }
                 IconButton(
                     onClick = onPlayPause,
+                    enabled = hasTrack,
                     modifier = Modifier.testTag("transport_play_pause_button"),
                 ) {
                     Icon(
-                        imageVector = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (track.isPlaying) "Pause" else "Play",
-                        tint = studio.accentBright,
+                        imageVector = if (track?.isPlaying == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (track?.isPlaying == true) "Pause" else "Play",
+                        tint = if (hasTrack) studio.accentBright else studio.textMuted,
                         modifier = Modifier.size(26.dp),
                     )
                 }
                 IconButton(
                     onClick = onNext,
+                    enabled = hasTrack,
                     modifier = Modifier.testTag("transport_next_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next track",
-                        tint = studio.textPrimary,
+                        tint = if (hasTrack) studio.textPrimary else studio.textMuted,
                         modifier = Modifier.size(22.dp),
                     )
                 }
             }
             Button(
                 onClick = onEditLyrics,
+                enabled = hasTrack,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = studio.accent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = studio.accent,
+                    disabledContainerColor = studio.cardElevated,
+                ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 modifier = Modifier.testTag("edit_lyrics_button"),
             ) {
                 Text(
                     text = strings.editLyrics,
                     style = MaterialTheme.typography.labelLarge,
-                    color = studio.onAccent,
+                    color = if (hasTrack) studio.onAccent else studio.textMuted,
                 )
             }
         }

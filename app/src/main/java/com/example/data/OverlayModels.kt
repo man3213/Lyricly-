@@ -157,15 +157,15 @@ data class LyricsState(
 
 @Immutable
 data class MediaTrackInfo(
-    val title: String = "A Sorrowful Reunion",
-    val artist: String = "Reality Club",
-    val album: String = "What Do You Really Know?",
-    val durationMs: Long = 253_000L,
-    val positionMs: Long = 184_000L,
-    val isPlaying: Boolean = true,
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val durationMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val isPlaying: Boolean = false,
     val playbackSpeed: Float = 1f,
     val positionUpdateElapsedMs: Long = 0L,
-    val source: MusicSource = MusicSource.PREVIEW,
+    val source: MusicSource = MusicSource.OTHER,
     val packageName: String = "",
     val albumArt: Bitmap? = null,
 ) {
@@ -232,7 +232,7 @@ data class OverlaySettings(
     val detectYouTubeMusic: Boolean = true,
     val detectOtherPlayers: Boolean = true,
     val autoFetchLyrics: Boolean = true,
-    val demoWhenIdle: Boolean = true,
+    val autoConnectOverlay: Boolean = true,
     // Persisted Overlay Coordinates (legacy pixel offsets + responsive screen fractions)
     val lyricsOffsetX: Int = 0,
     val lyricsOffsetY: Int = -220,

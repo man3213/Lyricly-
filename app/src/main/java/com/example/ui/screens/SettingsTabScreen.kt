@@ -269,8 +269,9 @@ fun SettingsTabScreen(
             StudioSwitchRow(
                 label = strings.autoStartOverlay,
                 subtitle = strings.autoStartOverlayDesc,
-                checked = settings.demoWhenIdle,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(demoWhenIdle = v) } },
+                checked = settings.autoConnectOverlay,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoConnectOverlay = v) } },
+                testTag = "auto_connect_overlay_switch",
             )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(

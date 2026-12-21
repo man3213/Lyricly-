@@ -14,7 +14,6 @@ import android.os.SystemClock
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.data.DemoCatalog
 import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LrcParser
@@ -121,30 +120,13 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
         val currentLive = liveTrack
         val isLive = currentLive != null && currentLive.isLiveSession
-        val track = currentLive ?: if (settings.demoWhenIdle || repositionMode || previewMode) {
-            DemoCatalog.sampleTrack()
+        val lines: List<LyricLine> = if (isLive &&
+            lyricsState.songKey == currentLive!!.songKey &&
+            lyricsState.lines.isNotEmpty()
+        ) {
+            lyricsState.lines
         } else {
-            null
-        }
-
-        val lines: List<LyricLine> = when {
-            previewMode -> lyricsState.lines
-            isLive -> {
-                // NEVER fall back to demo/sample lyrics while a live track is active!
-                if (lyricsState.songKey == currentLive!!.songKey && lyricsState.lines.isNotEmpty()) {
-                    lyricsState.lines
-                } else {
-                    emptyList()
-                }
-            }
-            settings.demoWhenIdle || repositionMode -> {
-                if (lyricsState.songKey == DemoCatalog.sampleTrack().songKey && lyricsState.lines.isNotEmpty()) {
-                    lyricsState.lines
-                } else {
-                    DemoCatalog.sampleLyricsState().lines
-                }
-            }
-            else -> emptyList()
+            emptyList()
         }
 
         val baseAlpha = if (windowControlsAlpha && !previewMode) {
@@ -154,23 +136,26 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         }
         val accentColor = settings.accentPreset.argb
 
-        if (lines.isEmpty()) {
+        if (!isLive || lines.isEmpty()) {
             val statusSub = previewMessageOverride ?: when {
+                !isLive -> "Putar Spotify / YT Music"
                 lyricsState.status == LyricsLoadStatus.LOADING -> "♪ Mencari lirik…"
+                lyricsState.status == LyricsLoadStatus.OFFLINE -> "Offline — menunggu jaringan"
                 lyricsState.status == LyricsLoadStatus.NOT_FOUND -> "Lirik belum ditemukan"
-                else -> "Putar musik"
+                else -> "Menunggu lirik…"
             }
-            if (previewMode || (isLive && (lyricsState.status == LyricsLoadStatus.LOADING || repositionMode))) {
-                drawStatusPill(canvas, track?.title ?: "Lyricly", statusSub, density, baseAlpha, accentColor)
+            val statusTitle = currentLive?.title ?: "Lyricly"
+            if (previewMode || repositionMode || (isLive && lyricsState.status == LyricsLoadStatus.LOADING)) {
+                drawStatusPill(canvas, statusTitle, statusSub, density, baseAlpha, accentColor)
             }
-            if (!previewMode) scheduleNextFrame(nowElapsed, isPlaying = false)
+            if (!previewMode && repositionMode) scheduleNextFrame(nowElapsed, isPlaying = false)
             return
         }
 
-        val rawPosMs = when {
-            previewMode -> previewPositionMs
-            track != null && track.isLiveSession -> PlaybackStateBus.interpolatedPositionMs(track)
-            else -> (nowElapsed - startTimeMs) % 44_000L
+        val rawPosMs = if (previewMode) {
+            previewPositionMs
+        } else {
+            PlaybackStateBus.interpolatedPositionMs(currentLive!!)
         }
         val effectivePosMs = (rawPosMs + (settings.lyricsOffsetSec * 1000f).toLong()).coerceAtLeast(0L)
         // Small look-ahead for word-level reveals so words pop instantaneously on the beat with zero lag.
@@ -229,7 +214,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             }
         }
 
-        val beatPulse = if (settings.followBeat && (track?.isPlaying != false)) {
+        val beatPulse = if (settings.followBeat && currentLive.isPlaying) {
             val beatPhase = (effectivePosMs % 520L) / 520f
             val env = (1f - beatPhase).coerceIn(0f, 1f)
             1f + env * env * 0.075f
@@ -323,7 +308,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
         canvas.restore()
 
-        val shouldAnimate = (track?.isPlaying != false) ||
+        val shouldAnimate = currentLive.isPlaying ||
             settings.idleMotion != IdleMotionStyle.OFF ||
             settings.driftMotion != DriftMotionStyle.OFF ||
             repositionMode

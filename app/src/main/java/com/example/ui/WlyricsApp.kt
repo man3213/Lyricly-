@@ -599,7 +599,7 @@ private fun StudioTopHeader(
 private fun StudioPreviewPanel(
     selectedTab: StudioTab,
     settings: com.example.data.OverlaySettings,
-    track: com.example.data.MediaTrackInfo,
+    track: com.example.data.MediaTrackInfo?,
     lyricsState: com.example.data.LyricsState,
     positionMs: Long,
     strings: AppStrings,

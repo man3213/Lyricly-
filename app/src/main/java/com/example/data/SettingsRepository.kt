@@ -85,7 +85,7 @@ class SettingsRepository private constructor(context: Context) {
             detectYouTubeMusic = prefs.getBoolean("detectYouTubeMusic", true),
             detectOtherPlayers = prefs.getBoolean("detectOtherPlayers", true),
             autoFetchLyrics = prefs.getBoolean("autoFetchLyrics", true),
-            demoWhenIdle = prefs.getBoolean("demoWhenIdle", true),
+            autoConnectOverlay = prefs.getBoolean("autoConnectOverlay", true),
             lyricsOffsetX = prefs.getInt("lyricsOffsetX", 0),
             lyricsOffsetY = prefs.getInt("lyricsOffsetY", -220),
             lyricsXFrac = prefs.getFloat("lyricsXFrac", 0.5f),
@@ -137,7 +137,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("detectYouTubeMusic", s.detectYouTubeMusic)
             .putBoolean("detectOtherPlayers", s.detectOtherPlayers)
             .putBoolean("autoFetchLyrics", s.autoFetchLyrics)
-            .putBoolean("demoWhenIdle", s.demoWhenIdle)
+            .putBoolean("autoConnectOverlay", s.autoConnectOverlay)
             .putInt("lyricsOffsetX", s.lyricsOffsetX)
             .putInt("lyricsOffsetY", s.lyricsOffsetY)
             .putFloat("lyricsXFrac", s.lyricsXFrac)

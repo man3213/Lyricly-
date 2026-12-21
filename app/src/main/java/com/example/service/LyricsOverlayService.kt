@@ -178,9 +178,9 @@ class LyricsOverlayService : Service() {
         val (screenW, screenH) = getScreenSizePx()
         val windowAlpha = computeWindowAlpha(settings)
 
-        // 1. 3D / Flat-Paper Lyrics Overlay Window
+        // 1. 3D / Flat-Paper Lyrics Overlay Window (live music only, or while dragging position)
         val shouldShowLyricsWindow = settings.lyricsWindowEnabled &&
-            (track != null || settings.demoWhenIdle || !settings.clickThrough)
+            (track != null || !settings.clickThrough)
 
         if (shouldShowLyricsWindow) {
             // Recreate the window when toggling clickThrough so every Android OEM skin
@@ -239,9 +239,9 @@ class LyricsOverlayService : Service() {
             removeLyricsWindow()
         }
 
-        // 2. Now Playing Overlay Window
+        // 2. Now Playing Overlay Window (live music only, or while dragging position)
         val shouldShowNowPlaying = settings.showNowPlayingOverlay &&
-            (track != null || settings.demoWhenIdle || !settings.clickThrough)
+            (track != null || !settings.clickThrough)
 
         if (shouldShowNowPlaying) {
             if (nowPlayingView != null && nowPlayingWasClickThrough != settings.clickThrough) {
@@ -484,13 +484,15 @@ class LyricsOverlayService : Service() {
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
             val intent = Intent(context, LyricsOverlayService::class.java)
             if (wantsAny && canOverlay) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(intent)
+                    } else {
+                        context.startService(intent)
+                    }
                 }
             } else {
-                context.stopService(intent)
+                runCatching { context.stopService(intent) }
             }
         }
     }

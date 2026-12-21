@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -11,11 +12,15 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import com.example.data.DemoCatalog
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsRepository
 import com.example.data.LyricsState
@@ -29,26 +34,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MusicNotificationListenerService : NotificationListenerService(), TransportController {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var lyricsRepo: LyricsRepository
     private var mediaSessionManager: MediaSessionManager? = null
     private var activeController: MediaController? = null
 
-    // Watch ALL allowed controllers so switching between Spotify / YT Music / other players is instantaneous.
+    // Watch ALL allowed controllers (from MediaSessionManager AND active media notifications)
+    // so Spotify / YouTube Music / other players are always captured with zero delay.
     private val trackedControllers = mutableMapOf<MediaSession.Token, MediaController>()
     private val trackedCallbacks = mutableMapOf<MediaSession.Token, MediaController.Callback>()
 
     private var lastFetchedSongKey: String = ""
     private var lastFetchedHasDuration: Boolean = false
     private var lastFetchedStatus: LyricsLoadStatus = LyricsLoadStatus.IDLE
+    private var lastRetryAttemptMs: Long = 0L
+    private var cachedArtSongKey: String = ""
+    private var cachedArtBitmap: Bitmap? = null
+
     private var lyricsFetchJob: Job? = null
+    private var watchdogJob: Job? = null
     private var spotifyReceiverRegistered = false
+    private var networkCallbackRegistered = false
+    private var connectivityManager: ConnectivityManager? = null
 
     private val spotifyPackages = setOf(
         "com.spotify.music",
@@ -67,7 +83,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             syncTrackedControllers(controllers.orEmpty())
         }
 
-    // Turbo listener for Spotify's native broadcast intents (instant track change detection!)
+    // Direct listener for Spotify's native broadcast intents (instant track/state detection)
     private val spotifyBroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!settingsRepo.settings.value.detectSpotify) return
@@ -81,16 +97,43 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         }
     }
 
+    // Immediately retry failed lyrics lookups when internet reconnects
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post {
+                val live = PlaybackStateBus.liveTrack.value
+                if (live != null && (lastFetchedStatus == LyricsLoadStatus.NOT_FOUND || lastFetchedStatus == LyricsLoadStatus.OFFLINE)) {
+                    lastRetryAttemptMs = 0L
+                    fetchLyricsIfNeeded(live, forceRetry = true)
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         settingsRepo = SettingsRepository.getInstance(applicationContext)
         lyricsRepo = LyricsRepository.getInstance(applicationContext)
         PlaybackStateBus.registerTransportController(this)
         registerSpotifyReceiver()
+        registerNetworkCallback()
+        startSessionWatchdog()
 
         serviceScope.launch {
             settingsRepo.settings.collectLatest {
                 refreshActiveSessions()
+            }
+        }
+    }
+
+    private fun startSessionWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = serviceScope.launch {
+            while (isActive) {
+                refreshActiveSessions()
+                val live = PlaybackStateBus.liveTrack.value
+                // Poll faster when idle so Spotify / YT Music startup is picked up immediately
+                delay(if (live == null) 1_200L else 2_500L)
             }
         }
     }
@@ -118,6 +161,31 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         spotifyReceiverRegistered = false
     }
 
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+                networkCallbackRegistered = true
+            }
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+        networkCallbackRegistered = false
+    }
+
+    private fun isNetworkConnected(): Boolean {
+        val cm = connectivityManager ?: (getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+            ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         PlaybackStateBus.refreshPermissions(applicationContext)
@@ -133,7 +201,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
-        if (pkg in spotifyPackages || pkg in youtubeMusicPackages || settingsRepo.settings.value.detectOtherPlayers) {
+        if (isPackageAllowed(pkg) || hasMediaSessionToken(sbn.notification)) {
             refreshActiveSessions()
         }
     }
@@ -155,7 +223,9 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
         unregisterSpotifyReceiver()
+        unregisterNetworkCallback()
         clearTrackedControllers()
         lyricsFetchJob?.cancel()
         PlaybackStateBus.registerTransportController(null)
@@ -167,31 +237,67 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         refreshActiveSessions()
     }
 
+    private fun isPackageAllowed(pkg: String): Boolean {
+        val settings = settingsRepo.settings.value
+        return when {
+            pkg in spotifyPackages -> settings.detectSpotify
+            pkg in youtubeMusicPackages -> settings.detectYouTubeMusic
+            else -> settings.detectOtherPlayers
+        }
+    }
+
+    private fun hasMediaSessionToken(notification: Notification?): Boolean {
+        val extras = notification?.extras ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java) != null
+        } else {
+            @Suppress("DEPRECATION")
+            extras.getParcelable<MediaSession.Token>(Notification.EXTRA_MEDIA_SESSION) != null
+        }
+    }
+
+    private fun collectNotificationMediaControllers(): List<MediaController> {
+        val notifications = runCatching { activeNotifications }.getOrNull() ?: return emptyList()
+        val found = mutableListOf<MediaController>()
+        for (sbn in notifications) {
+            val pkg = sbn.packageName ?: continue
+            if (!isPackageAllowed(pkg)) continue
+            val token: MediaSession.Token = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                sbn.notification.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                sbn.notification.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION)
+            } ?: continue
+            runCatching { MediaController(this, token) }.getOrNull()?.let { found.add(it) }
+        }
+        return found
+    }
+
     private fun refreshActiveSessions() {
         val manager = mediaSessionManager
             ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager).also {
                 mediaSessionManager = it
             }
-            ?: return
         val component = ComponentName(this, MusicNotificationListenerService::class.java)
-        try {
-            val sessions = manager.getActiveSessions(component)
-            syncTrackedControllers(sessions)
-        } catch (_: SecurityException) {
-            PlaybackStateBus.updateLiveTrack(null)
+        val combined = LinkedHashMap<MediaSession.Token, MediaController>()
+
+        // Source 1: Official MediaSessionManager active sessions
+        if (manager != null) {
+            runCatching { manager.getActiveSessions(component) }
+                .getOrDefault(emptyList())
+                .forEach { combined[it.sessionToken] = it }
         }
+
+        // Source 2: Direct EXTRA_MEDIA_SESSION tokens from active notifications (OEM fallback!)
+        collectNotificationMediaControllers().forEach { ctrl ->
+            combined.putIfAbsent(ctrl.sessionToken, ctrl)
+        }
+
+        syncTrackedControllers(combined.values.toList())
     }
 
     private fun syncTrackedControllers(controllers: List<MediaController>) {
-        val settings = settingsRepo.settings.value
-        val allowed = controllers.filter { ctrl ->
-            when {
-                ctrl.packageName in spotifyPackages -> settings.detectSpotify
-                ctrl.packageName in youtubeMusicPackages -> settings.detectYouTubeMusic
-                else -> settings.detectOtherPlayers
-            }
-        }
-
+        val allowed = controllers.filter { isPackageAllowed(it.packageName) }
         val allowedTokens = allowed.map { it.sessionToken }.toSet()
 
         // Remove stale controllers
@@ -204,7 +310,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             }
         }
 
-        // Attach callbacks to all newly seen allowed controllers
+        // Attach callbacks explicitly on the main Looper for reliable OEM delivery
         allowed.forEach { ctrl ->
             val token = ctrl.sessionToken
             if (token !in trackedControllers) {
@@ -221,7 +327,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
                         refreshActiveSessions()
                     }
                 }
-                runCatching { ctrl.registerCallback(cb) }
+                runCatching { ctrl.registerCallback(cb, mainHandler) }
                 trackedControllers[token] = ctrl
                 trackedCallbacks[token] = cb
             }
@@ -233,12 +339,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     private fun pickBestAndPush() {
         val allowed = trackedControllers.values.toList()
         if (allowed.isEmpty()) {
-            activeController = null
-            lastFetchedSongKey = ""
-            lastFetchedHasDuration = false
-            lastFetchedStatus = LyricsLoadStatus.IDLE
-            lyricsFetchJob?.cancel()
-            PlaybackStateBus.updateLiveTrack(null)
+            clearLiveState()
             return
         }
 
@@ -256,12 +357,27 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
         val best = candidates.firstOrNull()
         if (best == null) {
-            activeController = null
+            clearLiveState()
             return
         }
 
         activeController = best
         pushControllerState(best)
+    }
+
+    private fun clearLiveState() {
+        activeController = null
+        if (lastFetchedSongKey.isNotEmpty() || PlaybackStateBus.liveTrack.value != null) {
+            lastFetchedSongKey = ""
+            lastFetchedHasDuration = false
+            lastFetchedStatus = LyricsLoadStatus.IDLE
+            lastRetryAttemptMs = 0L
+            cachedArtSongKey = ""
+            cachedArtBitmap = null
+            lyricsFetchJob?.cancel()
+            PlaybackStateBus.updateLiveTrack(null)
+            PlaybackStateBus.updateLyricsState(LyricsState())
+        }
     }
 
     private fun hasUsableTitle(meta: MediaMetadata?): Boolean {
@@ -300,13 +416,20 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             .trim()
         val album = (meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "").trim()
         val rawDuration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
-        val hasDuration = rawDuration > 5_000L
         val duration = rawDuration.coerceAtLeast(1_000L)
 
-        val rawArt: Bitmap? = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-        val scaledArt = rawArt?.let { scaleArtSafely(it) }
+        val tempKey = "${artist.replace(Regex("\\s+"), " ").lowercase()}|${title.replace(Regex("\\s+"), " ").lowercase()}"
+        val scaledArt = if (tempKey == cachedArtSongKey && cachedArtBitmap != null) {
+            cachedArtBitmap
+        } else {
+            val rawArt: Bitmap? = meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: meta.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            rawArt?.let { scaleArtSafely(it) }.also {
+                cachedArtSongKey = tempKey
+                cachedArtBitmap = it
+            }
+        }
 
         val source = when {
             ctrl.packageName in spotifyPackages -> MusicSource.SPOTIFY
@@ -316,7 +439,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
         val isPlaying = state?.state == PlaybackState.STATE_PLAYING
         val position = state?.position?.coerceAtLeast(0L) ?: 0L
-        val speed = state?.playbackSpeed?.takeIf { it > 0f } ?: 1f
+        val speed = state?.playbackSpeed?.takeIf { it in 0.25f..4f } ?: 1f
         val updateTime = state?.lastPositionUpdateTime?.takeIf { it > 0L }
             ?: SystemClock.elapsedRealtime()
 
@@ -335,38 +458,68 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         )
         PlaybackStateBus.updateLiveTrack(track)
 
+        // Automatically start the overlay service when a real track plays if user opted in & granted permission
+        val settings = settingsRepo.settings.value
+        if (isPlaying && settings.autoConnectOverlay && !PlaybackStateBus.isOverlayServiceRunning.value) {
+            if (!settings.lyricsWindowEnabled && settings.autoConnectOverlay) {
+                settingsRepo.update { it.copy(lyricsWindowEnabled = true, clickThrough = true) }
+            }
+            LyricsOverlayService.sync(applicationContext, settingsRepo.settings.value)
+        } else if (settings.lyricsWindowEnabled || settings.showNowPlayingOverlay) {
+            if (!PlaybackStateBus.isOverlayServiceRunning.value) {
+                LyricsOverlayService.sync(applicationContext, settings)
+            }
+        }
+
+        fetchLyricsIfNeeded(track, forceRetry = false)
+    }
+
+    private fun fetchLyricsIfNeeded(track: MediaTrackInfo, forceRetry: Boolean) {
+        val hasDuration = track.durationMs > 5_000L
         val songChanged = track.songKey != lastFetchedSongKey
         val durationArrivedForFailedLookup = !songChanged &&
             hasDuration && !lastFetchedHasDuration &&
             (lastFetchedStatus == LyricsLoadStatus.NOT_FOUND || lastFetchedStatus == LyricsLoadStatus.OFFLINE)
+        val cooldownElapsed = (SystemClock.elapsedRealtime() - lastRetryAttemptMs) > 6_000L
+        val shouldRetryFailed = !songChanged && cooldownElapsed &&
+            (lastFetchedStatus == LyricsLoadStatus.OFFLINE || lastFetchedStatus == LyricsLoadStatus.NOT_FOUND) &&
+            isNetworkConnected() && track.isPlaying
 
-        if (songChanged || durationArrivedForFailedLookup) {
+        if (songChanged || durationArrivedForFailedLookup || forceRetry || shouldRetryFailed) {
             val expectedKey = track.songKey
             lastFetchedSongKey = expectedKey
             lastFetchedHasDuration = hasDuration
             lastFetchedStatus = LyricsLoadStatus.LOADING
+            lastRetryAttemptMs = SystemClock.elapsedRealtime()
 
             lyricsFetchJob?.cancel()
-            // Immediately clear previous song's lyrics so the overlay NEVER stays stuck on the old song!
+            // Immediately wipe stale lyrics so two songs NEVER overlap or collide!
             PlaybackStateBus.updateLyricsState(
                 LyricsState(songKey = expectedKey, lines = emptyList(), rawLrc = "", status = LyricsLoadStatus.LOADING)
             )
+
             lyricsFetchJob = serviceScope.launch {
+                val online = isNetworkConnected()
                 val fetched = lyricsRepo.loadLyricsForTrack(
                     track = track,
                     autoFetchOnline = settingsRepo.settings.value.autoFetchLyrics,
                 )
-                // Only apply if the user hasn't already skipped to another song!
+                val finalState = if (!online && fetched.lines.isEmpty()) {
+                    fetched.copy(status = LyricsLoadStatus.OFFLINE)
+                } else {
+                    fetched
+                }
+                // Strict race guard: only apply if the song is still the active track!
                 if (lastFetchedSongKey == expectedKey && PlaybackStateBus.liveTrack.value?.songKey == expectedKey) {
-                    lastFetchedStatus = fetched.status
-                    PlaybackStateBus.updateLyricsState(fetched)
+                    lastFetchedStatus = finalState.status
+                    PlaybackStateBus.updateLyricsState(finalState)
                 }
             }
         }
     }
 
     private fun scaleArtSafely(bitmap: Bitmap): Bitmap {
-        val maxDim = 320
+        val maxDim = 256
         if (bitmap.width <= maxDim && bitmap.height <= maxDim) return bitmap
         val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
         return Bitmap.createScaledBitmap(
@@ -397,9 +550,5 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
     override fun seekTo(positionMs: Long) {
         activeController?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
-    }
-
-    companion object {
-        fun buildFallbackDemoTrack(): MediaTrackInfo = DemoCatalog.sampleTrack()
     }
 }

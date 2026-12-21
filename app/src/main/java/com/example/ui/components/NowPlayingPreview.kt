@@ -53,7 +53,7 @@ import kotlin.math.sin
 @Composable
 fun NowPlayingPreview(
     settings: OverlaySettings,
-    track: MediaTrackInfo,
+    track: MediaTrackInfo?,
     positionMs: Long,
     strings: AppStrings,
     modifier: Modifier = Modifier,
@@ -79,14 +79,6 @@ fun NowPlayingPreview(
         label = "dotPulse",
     )
 
-    val safeDuration = track.durationMs.coerceAtLeast(1L)
-    val effectivePos = if (track.isLiveSession) {
-        positionMs.coerceIn(0L, safeDuration)
-    } else {
-        (184_000L + positionMs) % safeDuration
-    }
-    val progress = (effectivePos.toFloat() / safeDuration).coerceIn(0f, 1f)
-
     if (!settings.previewEnabled) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
@@ -97,6 +89,21 @@ fun NowPlayingPreview(
         }
         return
     }
+
+    if (track == null) {
+        Box(modifier = modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = strings.waitingMusic,
+                style = MaterialTheme.typography.bodyMedium,
+                color = studio.textMuted,
+            )
+        }
+        return
+    }
+
+    val safeDuration = track.durationMs.coerceAtLeast(1L)
+    val effectivePos = positionMs.coerceIn(0L, safeDuration)
+    val progress = (effectivePos.toFloat() / safeDuration).coerceIn(0f, 1f)
 
     val isPill = settings.nowPlayingLayout == NowPlayingLayout.MINIMAL_PILL
     val corner = if (isPill) 999.dp else settings.cornerRadiusDp.dp
