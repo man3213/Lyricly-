@@ -124,9 +124,9 @@ class MultiSourceLyricsClient(
     private val lrcLibApi: LrcLibApi,
 ) {
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(3500, TimeUnit.MILLISECONDS)
+        .readTimeout(4200, TimeUnit.MILLISECONDS)
+        .callTimeout(5500, TimeUnit.MILLISECONDS)
         .build()
 
     suspend fun findBestLyrics(track: MediaTrackInfo): LyricsSearchResult? = coroutineScope {

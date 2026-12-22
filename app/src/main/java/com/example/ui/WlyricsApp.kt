@@ -687,7 +687,12 @@ private fun StudioPreviewPanel(
                             } else {
                                 val all = LyricAnimationStyle.entries
                                 val prev = all[(settings.animationStyle.ordinal - 1 + all.size) % all.size]
-                                onUpdateSettings { it.copy(animationStyle = prev) }
+                                onUpdateSettings {
+                                    it.copy(
+                                        animationStyle = prev,
+                                        typewriterEnabled = if (prev == LyricAnimationStyle.TYPEWRITER) true else it.typewriterEnabled,
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.testTag("preview_prev_style_button"),
@@ -716,7 +721,12 @@ private fun StudioPreviewPanel(
                             } else {
                                 val all = LyricAnimationStyle.entries
                                 val next = all[(settings.animationStyle.ordinal + 1) % all.size]
-                                onUpdateSettings { it.copy(animationStyle = next) }
+                                onUpdateSettings {
+                                    it.copy(
+                                        animationStyle = next,
+                                        typewriterEnabled = if (next == LyricAnimationStyle.TYPEWRITER) true else it.typewriterEnabled,
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.testTag("preview_next_style_button"),

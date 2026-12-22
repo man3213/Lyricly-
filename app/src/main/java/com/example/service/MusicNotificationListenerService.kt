@@ -59,6 +59,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     private var lastRetryAttemptMs: Long = 0L
     private var cachedArtSongKey: String = ""
     private var cachedArtBitmap: Bitmap? = null
+    private var autoConnectedSongKey: String = ""
 
     private var lyricsFetchJob: Job? = null
     private var watchdogJob: Job? = null
@@ -383,6 +384,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             lastFetchedHasDuration = false
             lastFetchedStatus = LyricsLoadStatus.IDLE
             lastRetryAttemptMs = 0L
+            autoConnectedSongKey = ""
             cachedArtSongKey = ""
             cachedArtBitmap = null
             lyricsFetchJob?.cancel()
@@ -449,10 +451,25 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         }
 
         val isPlaying = state?.state == PlaybackState.STATE_PLAYING
-        val position = state?.position?.coerceAtLeast(0L) ?: 0L
         val speed = state?.playbackSpeed?.takeIf { it in 0.25f..4f } ?: 1f
-        val updateTime = state?.lastPositionUpdateTime?.takeIf { it > 0L }
-            ?: SystemClock.elapsedRealtime()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val prevLive = PlaybackStateBus.liveTrack.value
+        val sameSong = prevLive != null && prevLive.songKey == tempKey
+
+        // Guard against PLAYBACK_POSITION_UNKNOWN (-1L) snapping lyrics back to 0:00
+        val rawPos = state?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
+        val position = when {
+            rawPos >= 0L -> rawPos.coerceAtMost(if (duration > 5_000L) duration else Long.MAX_VALUE)
+            sameSong && prevLive != null -> PlaybackStateBus.interpolatedPositionMs(prevLive)
+            else -> 0L
+        }
+        // Guard against OEM/Bluetooth future or invalid lastPositionUpdateTime timestamps
+        val rawUpdateTime = state?.lastPositionUpdateTime ?: 0L
+        val updateTime = if (rawUpdateTime > 0L && rawUpdateTime <= nowElapsed + 250L && (nowElapsed - rawUpdateTime) < 300_000L) {
+            rawUpdateTime
+        } else {
+            nowElapsed
+        }
 
         val track = MediaTrackInfo(
             title = title,
@@ -467,12 +484,24 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             packageName = ctrl.packageName,
             albumArt = scaledArt,
         )
-        PlaybackStateBus.updateLiveTrack(track)
 
-        // Automatically start the overlay service when a real track plays if user opted in & granted permission
+        // Skip redundant emissions from watchdog ticks when playback state hasn't actually moved
+        val unchanged = sameSong && prevLive != null &&
+            prevLive.isPlaying == track.isPlaying &&
+            prevLive.playbackSpeed == track.playbackSpeed &&
+            prevLive.durationMs == track.durationMs &&
+            prevLive.positionUpdateElapsedMs == track.positionUpdateElapsedMs &&
+            kotlin.math.abs(prevLive.positionMs - track.positionMs) < 120L &&
+            (prevLive.albumArt != null) == (track.albumArt != null)
+        if (!unchanged) {
+            PlaybackStateBus.updateLiveTrack(track)
+        }
+
+        // Auto-open floating lyrics once per song when playback starts (even if shortcut keeps service alive)
         val settings = settingsRepo.settings.value
-        if (isPlaying && settings.autoConnectOverlay && !PlaybackStateBus.isOverlayServiceRunning.value) {
-            if (!settings.lyricsWindowEnabled && settings.autoConnectOverlay) {
+        if (isPlaying && settings.autoConnectOverlay && autoConnectedSongKey != track.songKey) {
+            autoConnectedSongKey = track.songKey
+            if (!settings.lyricsWindowEnabled) {
                 settingsRepo.update { it.copy(lyricsWindowEnabled = true, clickThrough = true) }
             }
             LyricsOverlayService.sync(applicationContext, settingsRepo.settings.value)

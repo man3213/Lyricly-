@@ -203,6 +203,7 @@ data class OverlaySettings(
     val followBeat: Boolean = false,
     val wordByWord: Boolean = true,
     val singleWordOnly: Boolean = false,
+    val typewriterEnabled: Boolean = false,
     val lyricsOffsetSec: Float = 0f,
     // Tilt 3D & Paper Shape
     val tiltYDeg: Float = -18f,

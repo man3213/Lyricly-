@@ -45,9 +45,9 @@ interface LrcLibApi {
 
         fun create(): LrcLibApi {
             val client = OkHttpClient.Builder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(7, TimeUnit.SECONDS)
+                .connectTimeout(3500, TimeUnit.MILLISECONDS)
+                .readTimeout(4200, TimeUnit.MILLISECONDS)
+                .callTimeout(5500, TimeUnit.MILLISECONDS)
                 .addInterceptor { chain ->
                     val request = chain.request().newBuilder()
                         .header("User-Agent", "LyriclyAndroid/1.1 (https://lyricly.app)")

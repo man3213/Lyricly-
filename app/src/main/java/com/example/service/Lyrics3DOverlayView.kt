@@ -24,6 +24,7 @@ import com.example.data.LyricTextAlign
 import com.example.data.LyricWord
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsState
+import com.example.data.LyricsSyncEngine
 import com.example.data.MediaTrackInfo
 import com.example.data.OverlaySettings
 import com.example.data.PlaybackStateBus
@@ -85,6 +86,12 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     private val cachedTornAngles = FloatArray(6)
     private val cachedTornShifts = FloatArray(6)
 
+    // Cached song-level tempo profile (computed once per song / lyric update)
+    private var cachedTempoSongKey: String = ""
+    private var cachedTempoLineCount: Int = 0
+    private var cachedSongTempo: LyricsSyncEngine.SongTempoProfile =
+        LyricsSyncEngine.SongTempoProfile(260f, isSlowSong = false, isFastSong = false)
+
     // Transition tracking for snappy single-word swaps & fluid disappear effects
     private var lastSongKey: String = ""
     private var lastLineIdx: Int = -1
@@ -130,6 +137,8 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         cachedTornKey = 0
         cachedRows = emptyList()
         cachedLayoutKey = 0
+        cachedTempoSongKey = ""
+        cachedTempoLineCount = 0
         cachedTypefaces.clear()
     }
 
@@ -198,22 +207,62 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             ?: previewPositionMs
 
         val effectivePosMs = (rawPosMs + (settings.lyricsOffsetSec * 1000f).toLong()).coerceAtLeast(0L)
-        // Calibrated audio-buffer lead compensates Spotify/YT Music MediaSession reporting latency.
-        val linePosMs = effectivePosMs + LINE_SYNC_LEAD_MS
-        val revealPosMs = effectivePosMs + WORD_REVEAL_LOOKAHEAD_MS
+        // Compute/reuse robust median vocal tempo for this song (handles ultra-slow ballads -> fast rap)
+        if (cachedTempoSongKey != currentLive.songKey || cachedTempoLineCount != lines.size) {
+            cachedTempoSongKey = currentLive.songKey
+            cachedTempoLineCount = lines.size
+            cachedSongTempo = LyricsSyncEngine.computeSongTempo(lines)
+        }
+
+        val playbackSpeed = currentLive.playbackSpeed.takeIf { it in 0.25f..4f } ?: 1f
+        // Fast initial line probe with speed-scaled base lead
+        val baseProbeLeadMs = (when {
+            cachedSongTempo.isFastSong -> 55f
+            cachedSongTempo.isSlowSong -> 65f
+            else -> 78f
+        } * playbackSpeed).toLong().coerceIn(30L, 130L)
+        val rawIdx = LrcParser.findActiveLineIndex(lines, effectivePosMs + baseProbeLeadMs).coerceIn(0, lines.lastIndex)
+        val probeLine = lines[rawIdx]
+        val probeNextStart = lines.getOrNull(rawIdx + 1)?.startMs
+        val probeWords = if (probeLine.words.isNotEmpty()) {
+            probeLine.words
+        } else {
+            val tokens = probeLine.text.split(SPACE_REGEX).filter { it.isNotBlank() }
+            LyricsSyncEngine.buildWeightedWords(
+                tokens = tokens,
+                startMs = probeLine.startMs,
+                lineActiveDurationMs = LyricsSyncEngine.estimateLineActiveDurationMs(
+                    probeLine.text, probeLine.startMs, probeNextStart, cachedSongTempo
+                ),
+            )
+        }
+
+        // Refine exact adaptive timing profile for the current line's vocal rate
+        val lineTiming = LyricsSyncEngine.computeLineTimingProfile(
+            line = probeLine,
+            nextLineStartMs = probeNextStart,
+            words = probeWords,
+            songTempo = cachedSongTempo,
+            playbackSpeed = playbackSpeed,
+        )
+        val linePosMs = effectivePosMs + lineTiming.lineLeadMs
+        val revealPosMs = effectivePosMs + lineTiming.wordLookaheadMs
 
         val activeIdx = LrcParser.findActiveLineIndex(lines, linePosMs).coerceIn(0, lines.lastIndex)
         val activeLine = lines[activeIdx]
-        val lineWords = if (activeLine.words.isNotEmpty()) {
+        val lineWords = if (activeIdx == rawIdx) {
+            probeWords
+        } else if (activeLine.words.isNotEmpty()) {
             activeLine.words
         } else {
             val tokens = activeLine.text.split(SPACE_REGEX).filter { it.isNotBlank() }
-            if (tokens.isEmpty()) emptyList() else {
-                val step = 420L
-                tokens.mapIndexed { idx, tok ->
-                    LyricWord(tok, activeLine.startMs + idx * step, activeLine.startMs + (idx + 1) * step)
-                }
-            }
+            LyricsSyncEngine.buildWeightedWords(
+                tokens = tokens,
+                startMs = activeLine.startMs,
+                lineActiveDurationMs = LyricsSyncEngine.estimateLineActiveDurationMs(
+                    activeLine.text, activeLine.startMs, lines.getOrNull(activeIdx + 1)?.startMs, cachedSongTempo
+                ),
+            )
         }
         val activeWordIdx = if (lineWords.isNotEmpty()) {
             lineWords.indexOfLast { it.startMs <= revealPosMs }.coerceAtLeast(0)
@@ -221,7 +270,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             0
         }
 
-        // Track song/line/word transitions for crisp appear & blurred-shadow disappear timing
+        // Track song/line/word transitions for crisp tempo-scaled appear/exit animations
         if (currentLive.songKey != lastSongKey) {
             resetTransitions()
             lastSongKey = currentLive.songKey
@@ -245,14 +294,10 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
         val wordElapsedMs = (nowElapsed - lastWordChangeMs).coerceAtLeast(0L)
         val lineElapsedMs = (nowElapsed - lastLineChangeMs).coerceAtLeast(0L)
-        val wordEnterFrac = (wordElapsedMs / WORD_ENTER_MS.toFloat()).coerceIn(0f, 1f)
-        val wordExitFrac = (wordElapsedMs / WORD_EXIT_MS.toFloat()).coerceIn(0f, 1f)
-        val lineEnterFrac = (lineElapsedMs / LINE_ENTER_MS.toFloat()).coerceIn(0f, 1f)
-
-        val lineEndMs = lineWords.lastOrNull()?.endMs
-            ?: lines.getOrNull(activeIdx + 1)?.startMs
-            ?: (activeLine.startMs + 3_500L)
-        val lineDurationMs = (lineEndMs - activeLine.startMs).coerceAtLeast(750L)
+        val wordEnterFrac = (wordElapsedMs / lineTiming.wordEnterMs.toFloat()).coerceIn(0f, 1f)
+        val wordExitFrac = (wordElapsedMs / lineTiming.wordExitMs.toFloat()).coerceIn(0f, 1f)
+        val lineEnterFrac = (lineElapsedMs / lineTiming.lineEnterMs.toFloat()).coerceIn(0f, 1f)
+        val lineDurationMs = lineTiming.activeDurationMs.coerceAtLeast(240L)
         val lineProgress = ((linePosMs - activeLine.startMs).toFloat() / lineDurationMs).coerceIn(0f, 1f)
 
         val idleBobY: Float
@@ -345,24 +390,56 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
         // Single-word exclusive display string (immediately replaces previous word)
         val singleWordMode = settings.singleWordOnly && lineWords.isNotEmpty()
-        val displayText = when {
-            singleWordMode -> lineWords[activeWordIdx].text
+        val typewriterOn = settings.typewriterEnabled
+        val activeWordObj = lineWords.getOrNull(activeWordIdx)
+        val fullTargetText = when {
+            singleWordMode && activeWordObj != null -> activeWordObj.text
             settings.wordByWord && lineWords.isNotEmpty() -> {
                 lineWords.take(activeWordIdx + 1).joinToString(" ") { it.text }.ifEmpty { activeLine.text }
             }
             else -> activeLine.text
         }
+        val displayText = if (typewriterOn) {
+            if (singleWordMode && activeWordObj != null) {
+                val wDur = (activeWordObj.endMs - activeWordObj.startMs).coerceAtLeast(120L)
+                LyricsSyncEngine.computeTypewriterText(
+                    fullText = activeWordObj.text,
+                    effectivePosMs = revealPosMs,
+                    spanStartMs = activeWordObj.startMs,
+                    spanDurationMs = wDur,
+                )
+            } else if (settings.wordByWord && activeWordObj != null) {
+                val prefix = lineWords.take(activeWordIdx).joinToString(" ") { it.text }
+                val wDur = (activeWordObj.endMs - activeWordObj.startMs).coerceAtLeast(120L)
+                val typedWord = LyricsSyncEngine.computeTypewriterText(
+                    fullText = activeWordObj.text,
+                    effectivePosMs = revealPosMs,
+                    spanStartMs = activeWordObj.startMs,
+                    spanDurationMs = wDur,
+                )
+                if (prefix.isEmpty()) typedWord else "$prefix $typedWord"
+            } else {
+                LyricsSyncEngine.computeTypewriterText(
+                    fullText = activeLine.text,
+                    effectivePosMs = linePosMs,
+                    spanStartMs = activeLine.startMs,
+                    spanDurationMs = lineDurationMs,
+                )
+            }
+        } else {
+            fullTargetText
+        }
         val activeEnterFrac = if (singleWordMode || settings.wordByWord) wordEnterFrac else lineEnterFrac
 
         val renderedBottomY: Float = when (settings.animationStyle) {
             LyricAnimationStyle.TORN_NOTES -> {
-                drawTornNotes(canvas, activeLine, displayText, cx, cy, density, baseAlpha, maxContentW, align, singleWordMode)
+                drawTornNotes(canvas, activeLine, fullTargetText, displayText, cx, cy, density, baseAlpha, maxContentW, align, singleWordMode)
             }
             LyricAnimationStyle.TORN_FIBER_BW -> {
                 val padX = if (singleWordMode) 1.18f else 1.0f
                 val rows = computeCachedLayout(
                     keySeed = activeLine.startMs,
-                    text = displayText,
+                    text = fullTargetText,
                     baseSizePx = settings.fontSizeSp * padX * density,
                     maxWidth = (maxContentW - 30f * density).coerceAtLeast(70f * density),
                     maxHeight = (height * 0.82f).coerceAtLeast(68f * density),
@@ -371,10 +448,11 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     rowPadYPx = 6.5f * density,
                     useNonLatin = useNonLatinFallback,
                 )
+                val drawRows = if (typewriterOn) sliceRowsToCharCount(rows, displayText.length) else rows
                 textPaint.textSize = cachedFontSizePx
                 specialEffects.drawTornFiberBw(
                     canvas = canvas,
-                    rows = rows,
+                    rows = drawRows,
                     lineStartMs = activeLine.startMs,
                     textPaint = textPaint,
                     shadowPaint = shadowPaint,
@@ -397,11 +475,18 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             LyricAnimationStyle.STICKER_BOMB -> {
                 val danceScale = if (singleWordMode) 1.24f else 0.96f
                 textPaint.textSize = (settings.fontSizeSp * danceScale * density).coerceIn(13f * density, height * 0.34f)
+                val wordsForRender = if (typewriterOn && activeWordObj != null) {
+                    val wDur = (activeWordObj.endMs - activeWordObj.startMs).coerceAtLeast(120L)
+                    val typed = LyricsSyncEngine.computeTypewriterText(activeWordObj.text, revealPosMs, activeWordObj.startMs, wDur)
+                    lineWords.mapIndexed { idx, w -> if (idx == activeWordIdx) w.copy(text = typed) else w }
+                } else {
+                    lineWords
+                }
                 specialEffects.drawDancingStyle(
                     style = settings.animationStyle,
                     canvas = canvas,
                     line = activeLine,
-                    words = lineWords,
+                    words = wordsForRender,
                     activeWordIdx = activeWordIdx,
                     prevWord = prevWordSnapshot,
                     wordEnterFrac = wordEnterFrac,
@@ -422,13 +507,31 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                 )
             }
             LyricAnimationStyle.TYPEWRITER -> {
-                drawTypewriter(canvas, activeLine, lineWords, activeWordIdx, lineProgress, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, useNonLatinFallback, align, singleWordMode)
+                drawTypewriter(
+                    canvas = canvas,
+                    line = activeLine,
+                    words = lineWords,
+                    activeWordIdx = activeWordIdx,
+                    lineDurationMs = lineDurationMs,
+                    effectivePosMs = if (singleWordMode) revealPosMs else linePosMs,
+                    typewriterOn = typewriterOn,
+                    cx = cx,
+                    cy = cy,
+                    density = density,
+                    accentColor = accentColor,
+                    baseAlpha = baseAlpha,
+                    elapsedSec = elapsedSec,
+                    maxContentW = maxContentW,
+                    useNonLatinFallback = useNonLatinFallback,
+                    align = align,
+                    singleWordMode = singleWordMode,
+                )
             }
             LyricAnimationStyle.BOUNCE_WAVE -> {
-                drawBounceWave(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, align, singleWordMode, useNonLatinFallback)
+                drawBounceWave(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, align, singleWordMode, useNonLatinFallback, typewriterOn)
             }
             LyricAnimationStyle.FLOAT_FADE -> {
-                drawFloatFade(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback)
+                drawFloatFade(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback, typewriterOn)
             }
         }
 
@@ -492,6 +595,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     private fun drawTornNotes(
         canvas: Canvas,
         line: LyricLine,
+        layoutText: String,
         visibleText: String,
         cx: Float,
         cy: Float,
@@ -501,19 +605,24 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         align: LyricTextAlign,
         singleWordMode: Boolean,
     ): Float {
-        if (visibleText.isBlank()) return cy
+        if (layoutText.isBlank()) return cy
         val baseSize = settings.fontSizeSp * (if (singleWordMode) 1.24f else 1.0f) * density
-        val wrappedLines = computeCachedLayout(
+        val layoutRows = computeCachedLayout(
             keySeed = line.startMs,
-            text = visibleText,
+            text = layoutText,
             baseSizePx = baseSize,
             maxWidth = (maxContentW - 28f * density).coerceAtLeast(70f * density),
             maxHeight = (height * 0.82f).coerceAtLeast(68f * density),
             maxLines = if (singleWordMode) 2 else 5,
             rowGapPx = 4f * density,
             rowPadYPx = 5f * density,
-            useNonLatin = containsNonLatinScript(visibleText),
+            useNonLatin = containsNonLatinScript(layoutText),
         )
+        val drawRows = if (visibleText.length < layoutText.length) {
+            sliceRowsToCharCount(layoutRows, visibleText.length)
+        } else {
+            layoutRows
+        }
         textPaint.textSize = cachedFontSizePx
         textPaint.textAlign = Paint.Align.CENTER
 
@@ -523,15 +632,15 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val padY = 4.5f * density
         val padX = 12f * density
         val stripH = textHeight + padY * 2f
-        val totalHeight = wrappedLines.size * stripH + (wrappedLines.size - 1) * rowGap
+        val totalHeight = layoutRows.size * stripH + (layoutRows.size - 1) * rowGap
         var curY = cy - totalHeight / 2f + stripH / 2f
 
-        val tornKey = computeRowsKey(line.startMs, wrappedLines, settings.paperRoughness, align, maxContentW.toInt())
-        if (tornKey != cachedTornKey || cachedTornPaths.size != wrappedLines.size) {
+        val tornKey = computeRowsKey(line.startMs, layoutRows, settings.paperRoughness, align, maxContentW.toInt())
+        if (tornKey != cachedTornKey || cachedTornPaths.size != layoutRows.size) {
             cachedTornKey = tornKey
             cachedTornPaths.clear()
-            for (rowIdx in 0 until minOf(wrappedLines.size, cachedTornAngles.size)) {
-                val stripW = (textPaint.measureText(wrappedLines[rowIdx]) + padX * 2f).coerceAtMost(maxContentW)
+            for (rowIdx in 0 until minOf(layoutRows.size, cachedTornAngles.size)) {
+                val stripW = (textPaint.measureText(layoutRows[rowIdx]) + padX * 2f).coerceAtMost(maxContentW)
                 val rng = Random(tornKey + rowIdx * 997)
                 val path = Path()
                 buildTornRectPath(
@@ -549,8 +658,13 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             }
         }
 
-        wrappedLines.forEachIndexed { rowIdx, joined ->
-            val stripW = (textPaint.measureText(joined) + padX * 2f).coerceAtMost(maxContentW)
+        layoutRows.forEachIndexed { rowIdx, fullRow ->
+            val shownRow = drawRows.getOrNull(rowIdx).orEmpty()
+            if (shownRow.isEmpty()) {
+                curY += stripH + rowGap
+                return@forEachIndexed
+            }
+            val stripW = (textPaint.measureText(fullRow) + padX * 2f).coerceAtMost(maxContentW)
             val path = cachedTornPaths.getOrNull(rowIdx) ?: return@forEachIndexed
             val jitterDeg = cachedTornAngles.getOrElse(rowIdx) { 0f }
             val shiftX = cachedTornShifts.getOrElse(rowIdx) { 0f }
@@ -566,12 +680,12 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             canvas.drawPath(path, shadowPaint)
             canvas.restore()
 
-            val paperAlpha = if (rowIdx == wrappedLines.lastIndex) baseAlpha else (baseAlpha * 0.93f).toInt()
+            val paperAlpha = if (rowIdx == layoutRows.lastIndex) baseAlpha else (baseAlpha * 0.93f).toInt()
             paperPaint.color = Color.argb(paperAlpha, 246, 242, 236)
             canvas.drawPath(path, paperPaint)
 
             textPaint.color = Color.argb(paperAlpha, 20, 17, 17)
-            canvas.drawText(joined, 0f, -(fm.ascent + fm.descent) / 2f, textPaint)
+            canvas.drawText(shownRow, 0f, -(fm.ascent + fm.descent) / 2f, textPaint)
             canvas.restore()
 
             curY += stripH + rowGap
@@ -584,7 +698,9 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         line: LyricLine,
         words: List<LyricWord>,
         activeWordIdx: Int,
-        progress: Float,
+        lineDurationMs: Long,
+        effectivePosMs: Long,
+        typewriterOn: Boolean,
         cx: Float,
         cy: Float,
         density: Float,
@@ -596,16 +712,29 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         align: LyricTextAlign,
         singleWordMode: Boolean,
     ): Float {
-        val targetText = if (singleWordMode && words.isNotEmpty()) words[activeWordIdx].text else line.text
-        val count = if (singleWordMode) {
-            targetText.length
+        val activeWord = words.getOrNull(activeWordIdx)
+        val targetText = if (singleWordMode && activeWord != null) activeWord.text else line.text
+        val shown = if (!typewriterOn) {
+            targetText
+        } else if (singleWordMode && activeWord != null) {
+            LyricsSyncEngine.computeTypewriterText(
+                fullText = activeWord.text,
+                effectivePosMs = effectivePosMs,
+                spanStartMs = activeWord.startMs,
+                spanDurationMs = (activeWord.endMs - activeWord.startMs).coerceAtLeast(120L),
+            )
         } else {
-            (targetText.length * (progress * 1.45f).coerceIn(0.15f, 1f)).toInt()
+            LyricsSyncEngine.computeTypewriterText(
+                fullText = line.text,
+                effectivePosMs = effectivePosMs,
+                spanStartMs = line.startMs,
+                spanDurationMs = lineDurationMs,
+            )
         }
-        val shown = targetText.take(count)
-        val cursor = if (((elapsedSec * 3f).toInt() % 2) == 0) "_" else ""
+        val cursor = if (typewriterOn && (((elapsedSec * 3.5f).toInt() % 2) == 0)) "_" else ""
         textPaint.typeface = if (useNonLatinFallback) Typeface.DEFAULT_BOLD else getTypeface(LyricFontStyle.MONO_TYPE)
-        val fontSizePx = fitFontSizeForHeight(
+        val layoutRows = computeCachedLayout(
+            keySeed = line.startMs + (if (singleWordMode) activeWordIdx * 17L else 0L),
             text = targetText,
             baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.22f else 0.90f) * density,
             maxWidth = maxContentW,
@@ -613,28 +742,36 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             maxLines = if (singleWordMode) 2 else 5,
             rowGapPx = 0f,
             rowPadYPx = 2f * density,
+            useNonLatin = useNonLatinFallback,
         )
+        val fontSizePx = cachedFontSizePx
         textPaint.textSize = fontSizePx
         textPaint.textAlign = toPaintAlign(align)
         textPaint.color = Color.argb(baseAlpha, 250, 246, 246)
 
-        val rows = wrapTextToWidthComplete(shown + cursor, textPaint, maxContentW, maxLines = 5)
+        val rows = if (typewriterOn) sliceRowsToCharCount(layoutRows, shown.length, cursor) else layoutRows
         val lineH = fontSizePx * 1.24f
-        val totalH = rows.size * lineH
+        val totalH = layoutRows.size * lineH
         val startY = cy - totalH / 2f + fontSizePx * 0.92f
         val x = anchorX(cx, maxContentW, align)
-        rows.forEachIndexed { idx, row -> canvas.drawText(row, x, startY + idx * lineH, textPaint) }
+        rows.forEachIndexed { idx, row ->
+            if (row.isNotEmpty()) canvas.drawText(row, x, startY + idx * lineH, textPaint)
+        }
 
-        val maxRowW = (rows.maxOfOrNull { textPaint.measureText(it) } ?: 28f * density).coerceIn(28f * density, maxContentW)
+        val maxRowW = (layoutRows.maxOfOrNull { textPaint.measureText(it) } ?: 28f * density).coerceIn(28f * density, maxContentW)
+        val progressFrac = if (!typewriterOn || targetText.isEmpty()) 1f else (shown.length.toFloat() / targetText.length.toFloat()).coerceIn(0.06f, 1f)
+        val barW = maxRowW * progressFrac
         val barTop = cy + totalH / 2f + 4f * density
         val barLeft = when (align) {
             LyricTextAlign.LEFT -> cx - maxContentW / 2f
             LyricTextAlign.CENTER -> cx - maxRowW / 2f
             LyricTextAlign.RIGHT -> cx + maxContentW / 2f - maxRowW
         }
+        paperPaint.color = Color.argb((baseAlpha * 0.28f).toInt(), 255, 255, 255)
+        canvas.drawRoundRect(barLeft, barTop, barLeft + maxRowW, barTop + 3f * density, 2f * density, 2f * density, paperPaint)
         paperPaint.color = accentColor
         paperPaint.alpha = baseAlpha
-        canvas.drawRoundRect(barLeft, barTop, barLeft + maxRowW, barTop + 3f * density, 2f * density, 2f * density, paperPaint)
+        canvas.drawRoundRect(barLeft, barTop, barLeft + barW, barTop + 3f * density, 2f * density, 2f * density, paperPaint)
         return barTop + 4f * density
     }
 
@@ -654,17 +791,23 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         align: LyricTextAlign,
         singleWordMode: Boolean,
         useNonLatin: Boolean,
+        typewriterOn: Boolean,
     ): Float {
         if (words.isEmpty()) return cy
         if (singleWordMode) {
-            val word = words[activeWordIdx]
-            val fontSizePx = fitFontSizeForHeight(word.text, settings.fontSizeSp * 1.3f * density, maxContentW, height * 0.80f, 2, 0f, 4f * density)
+            val wordObj = words[activeWordIdx]
+            val shownWord = if (typewriterOn) {
+                LyricsSyncEngine.computeTypewriterText(wordObj.text, revealPosMs, wordObj.startMs, (wordObj.endMs - wordObj.startMs).coerceAtLeast(120L))
+            } else {
+                wordObj.text
+            }
+            val fontSizePx = fitFontSizeForHeight(wordObj.text, settings.fontSizeSp * 1.3f * density, maxContentW, height * 0.80f, 2, 0f, 4f * density)
             textPaint.textSize = fontSizePx
             textPaint.textAlign = toPaintAlign(align)
             val waveY = sin(elapsedSec * 5.8f + activeWordIdx * 0.9f) * 7f * density
             textPaint.color = accentColor
             textPaint.alpha = baseAlpha
-            canvas.drawText(word.text, anchorX(cx, maxContentW, align), cy + fontSizePx * 0.34f + waveY, textPaint)
+            canvas.drawText(shownWord, anchorX(cx, maxContentW, align), cy + fontSizePx * 0.34f + waveY, textPaint)
             return cy + fontSizePx * 0.7f
         }
 
@@ -700,7 +843,16 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                 val active = revealPosMs in word.startMs..word.endMs
                 val waveY = sin(elapsedSec * 5f + globalWordIdx * 0.9f) * (if (active) 7.5f else 2.8f) * density
                 textPaint.color = if (active) accentColor else Color.argb((baseAlpha * 0.94f).toInt(), 255, 255, 255)
-                canvas.drawText(word.text, x, baseY + waveY, textPaint)
+                val wordText = if (typewriterOn && globalWordIdx == activeWordIdx) {
+                    LyricsSyncEngine.computeTypewriterText(word.text, revealPosMs, word.startMs, (word.endMs - word.startMs).coerceAtLeast(120L))
+                } else if (typewriterOn && globalWordIdx > activeWordIdx) {
+                    ""
+                } else {
+                    word.text
+                }
+                if (wordText.isNotEmpty()) {
+                    canvas.drawText(wordText, x, baseY + waveY, textPaint)
+                }
                 x += textPaint.measureText(word.text) + spaceW
                 globalWordIdx++
             }
@@ -723,10 +875,17 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         align: LyricTextAlign,
         singleWordMode: Boolean,
         useNonLatin: Boolean,
+        typewriterOn: Boolean,
     ): Float {
         if (singleWordMode && words.isNotEmpty()) {
-            val word = words[activeWordIdx].text
-            val rows = computeCachedLayout(line.startMs, word, settings.fontSizeSp * 1.3f * density, maxContentW, height * 0.84f, 2, 0f, 2f * density, useNonLatin)
+            val wordObj = words[activeWordIdx]
+            val shownWord = if (typewriterOn) {
+                LyricsSyncEngine.computeTypewriterText(wordObj.text, revealPosMs, wordObj.startMs, (wordObj.endMs - wordObj.startMs).coerceAtLeast(120L))
+            } else {
+                wordObj.text
+            }
+            val rows = computeCachedLayout(line.startMs, wordObj.text, settings.fontSizeSp * 1.3f * density, maxContentW, height * 0.84f, 2, 0f, 2f * density, useNonLatin)
+            val drawRows = if (typewriterOn) sliceRowsToCharCount(rows, shownWord.length) else rows
             textPaint.textSize = cachedFontSizePx
             textPaint.setShadowLayer(8f * density, 0f, 2f * density, Color.argb(175, 0, 0, 0))
             textPaint.textAlign = toPaintAlign(align)
@@ -734,7 +893,9 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             val lineH = cachedFontSizePx * 1.24f
             val totalH = rows.size * lineH
             val startY = cy - totalH / 2f + cachedFontSizePx * 0.9f
-            rows.forEachIndexed { i, r -> canvas.drawText(r, anchorX(cx, maxContentW, align), startY + i * lineH, textPaint) }
+            drawRows.forEachIndexed { i, r ->
+                if (r.isNotEmpty()) canvas.drawText(r, anchorX(cx, maxContentW, align), startY + i * lineH, textPaint)
+            }
             textPaint.clearShadowLayer()
             return cy + totalH / 2f
         }
@@ -760,7 +921,22 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             val startY = cy - totalH / 2f + cachedFontSizePx * 0.9f
             val x = anchorX(cx, maxContentW, align)
             textPaint.color = Color.argb(baseAlpha, 255, 255, 255)
-            rows.forEachIndexed { idx, row -> canvas.drawText(row, x, startY + idx * lineH, textPaint) }
+            val drawRows = if (typewriterOn) {
+                val activeW = words.getOrNull(activeWordIdx)
+                val typedLen = if (activeW != null) {
+                    val done = words.take(activeWordIdx).sumOf { it.text.length + 1 }
+                    val wShown = LyricsSyncEngine.computeTypewriterText(activeW.text, revealPosMs, activeW.startMs, (activeW.endMs - activeW.startMs).coerceAtLeast(120L))
+                    done + wShown.length
+                } else {
+                    line.text.length
+                }
+                sliceRowsToCharCount(rows, typedLen)
+            } else {
+                rows
+            }
+            drawRows.forEachIndexed { idx, row ->
+                if (row.isNotEmpty()) canvas.drawText(row, x, startY + idx * lineH, textPaint)
+            }
             textPaint.clearShadowLayer()
             return cy + totalH / 2f
         }
@@ -772,6 +948,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val totalH = wordRows.size * lineH
         val startY = cy - totalH / 2f + cachedFontSizePx * 0.9f
 
+        var globalIdx = 0
         wordRows.forEachIndexed { rIdx, rowWords ->
             val rowW = rowWords.sumOf { textPaint.measureText(it.text).toDouble() }.toFloat() + spaceW * (rowWords.size - 1).coerceAtLeast(0)
             var x = when (align) {
@@ -788,12 +965,47 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     passed -> Color.argb(baseAlpha, 255, 255, 255)
                     else -> Color.argb((baseAlpha * 0.45f).toInt(), 255, 255, 255)
                 }
-                canvas.drawText(w.text, x, y, textPaint)
+                val wordText = if (typewriterOn && globalIdx == activeWordIdx) {
+                    LyricsSyncEngine.computeTypewriterText(w.text, revealPosMs, w.startMs, (w.endMs - w.startMs).coerceAtLeast(120L))
+                } else if (typewriterOn && globalIdx > activeWordIdx) {
+                    ""
+                } else {
+                    w.text
+                }
+                if (wordText.isNotEmpty()) {
+                    canvas.drawText(wordText, x, y, textPaint)
+                }
                 x += textPaint.measureText(w.text) + spaceW
+                globalIdx++
             }
         }
         textPaint.clearShadowLayer()
         return cy + totalH / 2f
+    }
+
+    private fun sliceRowsToCharCount(rows: List<String>, maxChars: Int, cursor: String = ""): List<String> {
+        if (rows.isEmpty()) return emptyList()
+        var remaining = maxChars.coerceAtLeast(1)
+        var cursorPlaced = false
+        return rows.mapIndexed { idx, row ->
+            if (remaining <= 0) {
+                ""
+            } else if (remaining >= row.length) {
+                remaining -= row.length + 1 // account for space between wrapped rows
+                val isLastVisible = idx == rows.lastIndex || remaining <= 0
+                if (isLastVisible && cursor.isNotEmpty() && !cursorPlaced) {
+                    cursorPlaced = true
+                    row + cursor
+                } else {
+                    row
+                }
+            } else {
+                val sliced = row.substring(0, remaining)
+                remaining = 0
+                cursorPlaced = true
+                sliced + cursor
+            }
+        }
     }
 
     private fun computeCachedLayout(
@@ -1007,28 +1219,19 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     }
 
     private fun scheduleNextFrame(nowElapsed: Long, isPlaying: Boolean) {
-        // Cap cleanly at ~60fps (16ms) instead of spinning at 120Hz to slash RAM/GPU/battery overhead.
+        // Strict ~60fps cap even on 120Hz/144Hz gaming screens for minimal RAM/GPU/battery usage.
         val targetInterval = when {
             !isPlaying && !repositionMode -> 180L
             settings.tornNotes60Fps -> 16L
             else -> 33L
         }
         val elapsed = nowElapsed - lastFrameDrawMs
+        val delayMs = (targetInterval - elapsed).coerceAtLeast(if (settings.tornNotes60Fps) 14L else 28L)
         lastFrameDrawMs = nowElapsed
-        if (elapsed < targetInterval) {
-            postInvalidateDelayed(targetInterval - elapsed)
-        } else {
-            postInvalidateOnAnimation()
-        }
+        postInvalidateDelayed(delayMs)
     }
 
     companion object {
         private val SPACE_REGEX = Regex("\\s+")
-        // Compensates MediaSession position reporting + audio output pipeline delay for instant vocal lock.
-        private const val LINE_SYNC_LEAD_MS = 120L
-        private const val WORD_REVEAL_LOOKAHEAD_MS = 150L
-        private const val WORD_ENTER_MS = 135L
-        private const val WORD_EXIT_MS = 140L
-        private const val LINE_ENTER_MS = 220L
     }
 }

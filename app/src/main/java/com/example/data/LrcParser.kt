@@ -63,9 +63,21 @@ object LrcParser {
         }
 
         val sorted = parsed.sortedBy { it.first }
+        // Pre-build bare lines so LyricsSyncEngine can measure the song's median vocal tempo.
+        val tempoLines = sorted.map { (startMs, rawText) ->
+            val stripped = wordRegex.replace(rawText) { it.groupValues[4] }
+            LyricLine(startMs = startMs, text = stripped, words = emptyList())
+        }
+        val songTempo = LyricsSyncEngine.computeSongTempo(tempoLines)
+
         return sorted.mapIndexed { index, (startMs, rawText) ->
-            val nextStart = sorted.getOrNull(index + 1)?.first ?: (startMs + 4_800L)
-            val lineDuration = (nextStart - startMs).coerceIn(900L, 16_000L)
+            val nextStart = sorted.getOrNull(index + 1)?.first
+            val activeDuration = LyricsSyncEngine.estimateLineActiveDurationMs(
+                text = tempoLines[index].text,
+                startMs = startMs,
+                nextStartMs = nextStart,
+                songTempo = songTempo,
+            )
             val enhancedMatches = wordRegex.findAll(rawText).toList()
 
             val words: List<LyricWord>
@@ -77,31 +89,22 @@ object LrcParser {
                     val nextW = enhancedMatches.getOrNull(wIdx + 1)?.let { nm ->
                         (parseTimestampMs(nm.groupValues[1], nm.groupValues[2], nm.groupValues[3]) + globalOffsetMs)
                             .coerceAtLeast(0L)
-                    } ?: (startMs + lineDuration)
+                    } ?: (startMs + activeDuration)
                     LyricWord(
                         text = m.groupValues[4].trim(),
                         startMs = wStart,
-                        endMs = max(wStart + 160L, nextW),
+                        endMs = max(wStart + 90L, nextW),
                     )
                 }.filter { it.text.isNotEmpty() }
                 cleanText = words.joinToString(" ") { it.text }
             } else {
                 cleanText = rawText
                 val tokens = tokenizeUnicode(rawText)
-                if (tokens.isEmpty()) {
-                    words = emptyList()
-                } else {
-                    val totalChars = tokens.sumOf { it.length.coerceAtLeast(1) }.toFloat()
-                    var cursor = startMs.toFloat()
-                    val usableDuration = lineDuration * 0.85f
-                    words = tokens.map { token ->
-                        val share = (token.length.coerceAtLeast(1) / totalChars) * usableDuration
-                        val wStart = cursor.toLong()
-                        cursor += share
-                        val wEnd = max(wStart + 120L, cursor.toLong())
-                        LyricWord(token, wStart, wEnd)
-                    }
-                }
+                words = LyricsSyncEngine.buildWeightedWords(
+                    tokens = tokens,
+                    startMs = startMs,
+                    lineActiveDurationMs = activeDuration,
+                )
             }
 
             LyricLine(
@@ -125,11 +128,26 @@ object LrcParser {
     }
 
     private fun isCreditLine(text: String): Boolean {
-        val lower = text.lowercase()
+        val lower = text.trim().lowercase()
+        if (lower.isEmpty()) return true
+        val stripped = lower
+            .replace("🎵", "")
+            .replace("🎶", "")
+            .replace("🎧", "")
+            .replace("🎤", "")
+            .trim()
+        if (stripped.isEmpty()) return true
+        // Skip pure music symbols or dot/dash fillers
+        if (stripped.all { it == '♪' || it == '♫' || it == '♬' || it == '♩' || it == '.' || it == '-' || it == '—' || it == '·' || it == '•' || it.isWhitespace() }) {
+            return true
+        }
         return lower.startsWith("作词") ||
             lower.startsWith("作曲") ||
             lower.startsWith("编曲") ||
-            lower.startsWith("制作人")
+            lower.startsWith("制作人") ||
+            lower.startsWith("lrc by") ||
+            lower.startsWith("synced by") ||
+            lower.startsWith("lyrics by")
     }
 
     private fun tokenizeUnicode(text: String): List<String> {

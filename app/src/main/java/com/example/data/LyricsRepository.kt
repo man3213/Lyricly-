@@ -22,10 +22,15 @@ class LyricsRepository private constructor(
         autoFetchOnline: Boolean,
         forceRefreshOnline: Boolean = false,
     ): LyricsState = withContext(Dispatchers.IO) {
-        // 0. Instant 0ms in-memory hit for previously loaded songs
+        // 0. Instant 0ms in-memory hit for previously loaded songs (skip if plain lyrics need real duration)
         if (!forceRefreshOnline) {
             memoryCache.get(track.songKey)?.let { cachedMem ->
-                if (cachedMem.lines.isNotEmpty()) return@withContext cachedMem
+                val needsDurationReparse = cachedMem.status == LyricsLoadStatus.PLAIN_ONLINE &&
+                    track.durationMs > 5_000L &&
+                    cachedMem.lines.lastOrNull()?.startMs ?: 0L < 5_000L
+                if (cachedMem.lines.isNotEmpty() && !needsDurationReparse) {
+                    return@withContext cachedMem
+                }
             }
         }
 
@@ -44,7 +49,9 @@ class LyricsRepository private constructor(
                 status = status,
                 provider = if (cached.isCustomEdited) "Custom" else "Cache",
             )
-            if (loaded.lines.isNotEmpty()) memoryCache.put(track.songKey, loaded)
+            if (loaded.lines.isNotEmpty() && (cached.isSynced || track.durationMs > 5_000L)) {
+                memoryCache.put(track.songKey, loaded)
+            }
             return@withContext loaded
         }
 

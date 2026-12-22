@@ -66,7 +66,8 @@ fun LyricsTabScreen(
     val matchesAnim = q.isEmpty() || "anim".contains(q) || "torn".contains(q) ||
         "motion".contains(q) || "beat".contains(q) || "word".contains(q) || "offset".contains(q) ||
         "lirik".contains(q) || "waktu".contains(q) || "kata".contains(q) || "menari".contains(q) ||
-        "cair".contains(q) || "kabur".contains(q) || "asap".contains(q) || "robek".contains(q)
+        "mesin".contains(q) || "tik".contains(q) || "typewriter".contains(q) || "delay".contains(q) ||
+        "cepat".contains(q) || "lambat".contains(q) || "tempo".contains(q) || "robek".contains(q)
     val matchesTilt = q.isEmpty() || "tilt".contains(q) || "3d".contains(q) ||
         "perspective".contains(q) || "miring".contains(q) || "gpu".contains(q) ||
         "kertas".contains(q) || "gepeng".contains(q) || "paper".contains(q) || "posisi".contains(q) ||
@@ -386,7 +387,12 @@ fun LyricsTabScreen(
                         it to (if (isId) it.labelId else it.labelEn)
                     },
                     onSelected = { style ->
-                        onUpdateSettings { it.copy(animationStyle = style) }
+                        onUpdateSettings {
+                            it.copy(
+                                animationStyle = style,
+                                typewriterEnabled = if (style == LyricAnimationStyle.TYPEWRITER) true else it.typewriterEnabled,
+                            )
+                        }
                     },
                     testTag = "lyrics_animation_dropdown",
                 )
@@ -467,6 +473,15 @@ fun LyricsTabScreen(
                         }
                     },
                     testTag = "single_word_only_switch",
+                )
+                StudioSwitchRow(
+                    label = strings.typewriterToggleLabel,
+                    subtitle = strings.typewriterToggleDesc,
+                    checked = settings.typewriterEnabled,
+                    onCheckedChange = { v ->
+                        onUpdateSettings { it.copy(typewriterEnabled = v) }
+                    },
+                    testTag = "typewriter_mode_switch",
                 )
 
                 Spacer(Modifier.height(6.dp))

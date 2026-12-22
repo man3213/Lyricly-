@@ -1,16 +1,114 @@
 package com.example
 
-import org.junit.Assert.*
+import com.example.data.LrcParser
+import com.example.data.LyricsSyncEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
-  @Test
-  fun addition_isCorrect() {
-    assertEquals(4, 2 + 2)
-  }
+
+    @Test
+    fun `slow ballad with long instrumental gap caps active word span`() {
+        val lrc = """
+            [00:05.00]I wait for you in the quiet rain
+            [00:10.50]Your shadow fades across the glass
+            [00:16.00]Hold me close before dawn
+            [00:34.00]We finally wake in morning light
+        """.trimIndent()
+
+        val lines = LrcParser.parse(lrc)
+        assertEquals(4, lines.size)
+        val tempo = LyricsSyncEngine.computeSongTempo(lines)
+        assertTrue("Expected slow or moderate tempo profile, got ${tempo.medianMsPerSyllable}", tempo.medianMsPerSyllable >= 240f)
+
+        // Line index 2 has an 18-second instrumental gap until line 3 — words must finish well before 18s!
+        val gapLine = lines[2]
+        val wordSpanMs = gapLine.words.last().endMs - gapLine.startMs
+        assertTrue("Instrumental gap should be capped tightly, got ${wordSpanMs}ms", wordSpanMs < 11_000L)
+        assertTrue("Word span should still cover normal singing time, got ${wordSpanMs}ms", wordSpanMs > 2_000L)
+    }
+
+    @Test
+    fun `fast rap lines stay snappy without artificial 900ms inflation`() {
+        val lrc = """
+            [00:00.00]Run it up fast never looking back
+            [00:01.10]Heartbeat racing on the midnight track
+            [00:02.15]Go!
+            [00:02.60]Flip the tempo catch the spark right now
+        """.trimIndent()
+
+        val lines = LrcParser.parse(lrc)
+        assertEquals(4, lines.size)
+        val tempo = LyricsSyncEngine.computeSongTempo(lines)
+        assertTrue("Expected fast tempo profile, got ${tempo.medianMsPerSyllable}", tempo.isFastSong)
+
+        val adLib = lines[2]
+        val adLibSpan = adLib.words.last().endMs - adLib.startMs
+        assertTrue("Fast ad-lib should stay under 600ms, got ${adLibSpan}ms", adLibSpan < 600L)
+
+        val rapProfile = LyricsSyncEngine.computeLineTimingProfile(
+            line = lines[0],
+            nextLineStartMs = lines[1].startMs,
+            words = lines[0].words,
+            songTempo = tempo,
+            playbackSpeed = 1f,
+        )
+        assertTrue(rapProfile.isFastLine)
+        assertTrue("Fast word enter anim should be snappy (<100ms), got ${rapProfile.wordEnterMs}", rapProfile.wordEnterMs <= 95L)
+        assertTrue("Fast word lookahead should be tight (<75ms), got ${rapProfile.wordLookaheadMs}", rapProfile.wordLookaheadMs <= 75L)
+    }
+
+    @Test
+    fun `playback speed scales transition timing inversely`() {
+        val lrc = """
+            [00:00.00]Hold the night and breathe
+            [00:03.20]Stay right here with me
+        """.trimIndent()
+        val lines = LrcParser.parse(lrc)
+        val tempo = LyricsSyncEngine.computeSongTempo(lines)
+
+        val normal = LyricsSyncEngine.computeLineTimingProfile(lines[0], lines[1].startMs, lines[0].words, tempo, 1.0f)
+        val spedUp = LyricsSyncEngine.computeLineTimingProfile(lines[0], lines[1].startMs, lines[0].words, tempo, 1.5f)
+        val slowed = LyricsSyncEngine.computeLineTimingProfile(lines[0], lines[1].startMs, lines[0].words, tempo, 0.75f)
+
+        assertTrue(spedUp.wordEnterMs <= normal.wordEnterMs)
+        assertTrue(slowed.wordEnterMs >= normal.wordEnterMs)
+        assertTrue(spedUp.lineLeadMs >= normal.lineLeadMs)
+    }
+
+    @Test
+    fun `typewriter finishes cleanly before end of singing window`() {
+        val text = "Menari bebas"
+        val start = LyricsSyncEngine.computeTypewriterText(text, effectivePosMs = 1_000L, spanStartMs = 1_000L, spanDurationMs = 1_000L)
+        val mid = LyricsSyncEngine.computeTypewriterText(text, effectivePosMs = 1_450L, spanStartMs = 1_000L, spanDurationMs = 1_000L)
+        val late = LyricsSyncEngine.computeTypewriterText(text, effectivePosMs = 1_920L, spanStartMs = 1_000L, spanDurationMs = 1_000L)
+
+        assertTrue(start.isNotEmpty())
+        assertTrue(mid.length in (start.length + 1) until text.length)
+        assertEquals(text, late)
+
+        // Fast word starts visibly rather than blank
+        val fastStart = LyricsSyncEngine.computeTypewriterText("Cepat", effectivePosMs = 2_000L, spanStartMs = 2_000L, spanDurationMs = 180L)
+        assertTrue(fastStart.isNotEmpty())
+    }
+
+    @Test
+    fun `parser filters music symbols and credits while respecting offset header`() {
+        val lrc = """
+            [offset:250]
+            [00:00.00]♪ ♪ ♪
+            [00:01.00]Lyrics by someone
+            [00:02.00]Aku milikmu
+            [00:05.00]<00:05.00>Se<00:05.40>la<00:05.80>ma<00:06.10>nya
+        """.trimIndent()
+
+        val lines = LrcParser.parse(lrc)
+        assertEquals(2, lines.size)
+        assertEquals(2_250L, lines[0].startMs)
+        assertEquals("Aku milikmu", lines[0].text)
+        assertFalse(lines[0].words.isEmpty())
+        assertEquals(4, lines[1].words.size)
+    }
 }

@@ -105,8 +105,8 @@ class NowPlayingOverlayView(context: Context) : View(context) {
             val r = if (isPill) rect.height() / 2f else radius
             bgPaint.color = Color.argb((alpha * 0.92f).toInt(), 22, 30, 43)
             canvas.drawRoundRect(rect, r, r, bgPaint)
+            borderPaint.color = Color.argb((alpha * 0.7f).toInt(), 67, 93, 124)
             borderPaint.strokeWidth = 1.2f * density
-            borderPaint.alpha = (alpha * 0.7f).toInt()
             canvas.drawRoundRect(rect, r, r, borderPaint)
         }
 
