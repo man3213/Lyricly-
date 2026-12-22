@@ -25,9 +25,8 @@ class NowPlayingOverlayView(context: Context) : View(context) {
 
     private var settings: OverlaySettings = OverlaySettings()
     private var liveTrack: MediaTrackInfo? = null
-    private val defaultArt: Bitmap? = runCatching {
-        BitmapFactory.decodeResource(resources, R.drawable.img_default_album_art)
-    }.getOrNull()
+    private var defaultArt: Bitmap? = null
+    private var defaultArtAttempted = false
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -46,10 +45,32 @@ class NowPlayingOverlayView(context: Context) : View(context) {
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val clipPath = Path()
     private val rect = RectF()
+    private val artRect = RectF()
     private val startTimeMs = SystemClock.elapsedRealtime()
 
-    init {
-        setLayerType(LAYER_TYPE_HARDWARE, null)
+    private fun getDefaultArt(): Bitmap? {
+        defaultArt?.let { if (!it.isRecycled) return it }
+        if (defaultArtAttempted) return null
+        defaultArtAttempted = true
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+            inSampleSize = 2
+        }
+        defaultArt = runCatching {
+            BitmapFactory.decodeResource(resources, R.drawable.img_default_album_art, opts)
+        }.getOrNull()
+        return defaultArt
+    }
+
+    fun releaseResources() {
+        defaultArt?.let { if (!it.isRecycled) it.recycle() }
+        defaultArt = null
+        defaultArtAttempted = false
+    }
+
+    override fun onDetachedFromWindow() {
+        releaseResources()
+        super.onDetachedFromWindow()
     }
 
     fun updateState(newSettings: OverlaySettings, newTrack: MediaTrackInfo?) {
@@ -71,7 +92,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         val alpha = (settings.overlayOpacity * 255f).toInt().coerceIn(50, 255)
         val accent = settings.accentPreset.argb
         val radius = settings.cornerRadiusDp * density
-        val art = track.albumArt ?: defaultArt
+        val art = track.albumArt?.takeIf { !it.isRecycled } ?: getDefaultArt()
 
         val w = width.toFloat()
         val h = height.toFloat()
@@ -111,7 +132,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         }
 
         if (art != null) {
-            val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize)
+            artRect.set(artLeft, artTop, artLeft + artSize, artTop + artSize)
             canvas.save()
             clipPath.reset()
             val artRadius = if (settings.nowPlayingLayout == NowPlayingLayout.MINIMAL_PILL) artSize / 2f else 10f * density
@@ -202,7 +223,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         }
 
         canvas.restore()
-        postInvalidateDelayed(if (track.isPlaying) 33L else 250L)
+        postInvalidateDelayed(if (track.isPlaying) 50L else 400L)
     }
 
     private fun ellipsize(text: String, paint: Paint, maxWidth: Float): String {

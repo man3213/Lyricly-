@@ -49,6 +49,7 @@ class SettingsRepository private constructor(context: Context) {
             randomPosition = prefs.getBoolean("randomPosition", false),
             followBeat = prefs.getBoolean("followBeat", false),
             wordByWord = prefs.getBoolean("wordByWord", true),
+            singleWordOnly = prefs.getBoolean("singleWordOnly", false),
             lyricsOffsetSec = prefs.getFloat("lyricsOffsetSec", 0f),
             tiltYDeg = prefs.getFloat("tiltYDeg", -18f),
             tiltXDeg = prefs.getFloat("tiltXDeg", 0f),
@@ -109,6 +110,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("randomPosition", s.randomPosition)
             .putBoolean("followBeat", s.followBeat)
             .putBoolean("wordByWord", s.wordByWord)
+            .putBoolean("singleWordOnly", s.singleWordOnly)
             .putFloat("lyricsOffsetSec", s.lyricsOffsetSec)
             .putFloat("tiltYDeg", s.tiltYDeg)
             .putFloat("tiltXDeg", s.tiltXDeg)

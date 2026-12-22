@@ -10,8 +10,12 @@ class LyricsRepository private constructor(
     private val dao: LyricsDao,
     private val multiClient: MultiSourceLyricsClient,
 ) {
-    private val memoryCache = LruCache<String, LyricsState>(48)
+    private val memoryCache = LruCache<String, LyricsState>(24)
     val customLyrics: Flow<List<LyricsEntryEntity>> = dao.observeCustomLyrics()
+
+    fun trimMemory() {
+        memoryCache.trimToSize(6)
+    }
 
     suspend fun loadLyricsForTrack(
         track: MediaTrackInfo,

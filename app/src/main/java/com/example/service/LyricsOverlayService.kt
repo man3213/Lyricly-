@@ -109,6 +109,13 @@ class LyricsOverlayService : Service() {
         return START_STICKY
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_BACKGROUND) {
+            nowPlayingView?.releaseResources()
+        }
+    }
+
     override fun onDestroy() {
         removeLyricsWindow()
         removeNowPlayingWindow()
@@ -407,14 +414,20 @@ class LyricsOverlayService : Service() {
     }
 
     private fun removeLyricsWindow() {
-        lyricsView?.let { runCatching { windowManager.removeView(it) } }
+        lyricsView?.let {
+            it.releaseResources()
+            runCatching { windowManager.removeView(it) }
+        }
         lyricsView = null
         lyricsParams = null
         lyricsWasClickThrough = null
     }
 
     private fun removeNowPlayingWindow() {
-        nowPlayingView?.let { runCatching { windowManager.removeView(it) } }
+        nowPlayingView?.let {
+            it.releaseResources()
+            runCatching { windowManager.removeView(it) }
+        }
         nowPlayingView = null
         nowPlayingParams = null
         nowPlayingWasClickThrough = null

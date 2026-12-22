@@ -63,20 +63,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshPermissions()
-        // Smooth live playback clock driven strictly by the active Android MediaSession (zero demo clock!)
+        // UI timestamp clock only — Lyrics3DOverlayView self-drives at 60fps directly from PlaybackStateBus
+        // so Compose avoids 60Hz recompositions and slashes GC / RAM usage.
         viewModelScope.launch {
             while (true) {
                 val live = PlaybackStateBus.liveTrack.value
                 if (live != null) {
                     _clockPositionMs.value = PlaybackStateBus.interpolatedPositionMs(live)
-                    delay(if (live.isPlaying) {
-                        if (settings.value.tornNotes60Fps) 16L else 33L
-                    } else {
-                        120L
-                    })
+                    delay(if (live.isPlaying) 160L else 400L)
                 } else {
                     if (_clockPositionMs.value != 0L) _clockPositionMs.value = 0L
-                    delay(180L)
+                    delay(500L)
                 }
             }
         }

@@ -8,6 +8,7 @@ object LrcParser {
     private val offsetHeaderRegex = Regex("""^\[offset:\s*([+-]?\d+)\s*]$""", RegexOption.IGNORE_CASE)
     private val metaTagRegex = Regex("""^\[[a-zA-Z]{2,8}:.*]$""")
     private val wordRegex = Regex("""<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>([^<]+)""")
+    private val spaceRegex = Regex("""\s+""")
 
     fun parse(rawLrc: String, fallbackDurationMs: Long = 240_000L): List<LyricLine> {
         if (rawLrc.isBlank()) return emptyList()
@@ -92,7 +93,7 @@ object LrcParser {
                 } else {
                     val totalChars = tokens.sumOf { it.length.coerceAtLeast(1) }.toFloat()
                     var cursor = startMs.toFloat()
-                    val usableDuration = lineDuration * 0.9f
+                    val usableDuration = lineDuration * 0.85f
                     words = tokens.map { token ->
                         val share = (token.length.coerceAtLeast(1) / totalChars) * usableDuration
                         val wStart = cursor.toLong()
@@ -132,7 +133,7 @@ object LrcParser {
     }
 
     private fun tokenizeUnicode(text: String): List<String> {
-        val spaceTokens = text.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val spaceTokens = text.split(spaceRegex).filter { it.isNotBlank() }
         if (spaceTokens.size > 1) return spaceTokens
         val single = spaceTokens.firstOrNull() ?: return emptyList()
         // For CJK / Thai / no-space scripts, split cleanly into short readable chunks

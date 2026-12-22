@@ -222,12 +222,23 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         super.onListenerDisconnected()
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND || level >= TRIM_MEMORY_RUNNING_LOW) {
+            cachedArtBitmap = null
+            cachedArtSongKey = ""
+            lyricsRepo.trimMemory()
+        }
+    }
+
     override fun onDestroy() {
         watchdogJob?.cancel()
         unregisterSpotifyReceiver()
         unregisterNetworkCallback()
         clearTrackedControllers()
         lyricsFetchJob?.cancel()
+        cachedArtBitmap = null
+        cachedArtSongKey = ""
         PlaybackStateBus.registerTransportController(null)
         serviceScope.cancel()
         super.onDestroy()
@@ -519,7 +530,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     }
 
     private fun scaleArtSafely(bitmap: Bitmap): Bitmap {
-        val maxDim = 256
+        val maxDim = 160
         if (bitmap.width <= maxDim && bitmap.height <= maxDim) return bitmap
         val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
         return Bitmap.createScaledBitmap(

@@ -65,7 +65,8 @@ fun LyricsTabScreen(
     val q = searchQuery.trim().lowercase()
     val matchesAnim = q.isEmpty() || "anim".contains(q) || "torn".contains(q) ||
         "motion".contains(q) || "beat".contains(q) || "word".contains(q) || "offset".contains(q) ||
-        "lirik".contains(q) || "waktu".contains(q)
+        "lirik".contains(q) || "waktu".contains(q) || "kata".contains(q) || "menari".contains(q) ||
+        "cair".contains(q) || "kabur".contains(q) || "asap".contains(q) || "robek".contains(q)
     val matchesTilt = q.isEmpty() || "tilt".contains(q) || "3d".contains(q) ||
         "perspective".contains(q) || "miring".contains(q) || "gpu".contains(q) ||
         "kertas".contains(q) || "gepeng".contains(q) || "paper".contains(q) || "posisi".contains(q) ||
@@ -442,9 +443,30 @@ fun LyricsTabScreen(
                 )
                 StudioSwitchRow(
                     label = strings.wordMode,
-                    checked = settings.wordByWord,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(wordByWord = v) } },
+                    checked = settings.wordByWord || settings.singleWordOnly,
+                    onCheckedChange = { v ->
+                        onUpdateSettings {
+                            it.copy(
+                                wordByWord = v,
+                                singleWordOnly = if (!v) false else it.singleWordOnly,
+                            )
+                        }
+                    },
                     testTag = "word_mode_switch",
+                )
+                StudioSwitchRow(
+                    label = strings.singleWordOnlyLabel,
+                    subtitle = strings.singleWordOnlyDesc,
+                    checked = settings.singleWordOnly,
+                    onCheckedChange = { v ->
+                        onUpdateSettings {
+                            it.copy(
+                                singleWordOnly = v,
+                                wordByWord = if (v) true else it.wordByWord,
+                            )
+                        }
+                    },
+                    testTag = "single_word_only_switch",
                 )
 
                 Spacer(Modifier.height(6.dp))
@@ -455,14 +477,14 @@ fun LyricsTabScreen(
                     label = strings.lyricsOffset,
                     value = settings.lyricsOffsetSec,
                     valueRange = -5f..5f,
-                    step = 0.1f,
+                    step = 0.05f,
                     readout = if (settings.lyricsOffsetSec == 0f) {
-                        "0s"
+                        "0.00s"
                     } else {
-                        String.format(java.util.Locale.US, "%+.1fs", settings.lyricsOffsetSec)
+                        String.format(java.util.Locale.US, "%+.2fs", settings.lyricsOffsetSec)
                     },
                     onValueChange = { v ->
-                        val rounded = (v * 10f).roundToInt() / 10f
+                        val rounded = (v * 20f).roundToInt() / 20f
                         onUpdateSettings { it.copy(lyricsOffsetSec = rounded) }
                     },
                     testTag = "lyrics_offset_slider",

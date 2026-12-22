@@ -26,6 +26,11 @@ enum class AppLanguage(val code: String) {
 
 enum class LyricAnimationStyle(val labelEn: String, val labelId: String, val supportsRandomPos: Boolean = false) {
     TORN_NOTES("Torn Notes", "Kertas Sobek", supportsRandomPos = false),
+    TORN_FIBER_BW("Torn Fiber B&W", "Kertas Robek Hitam Putih", supportsRandomPos = false),
+    DANCING_SCATTER("Dancing Words", "Menari Bebas", supportsRandomPos = true),
+    LIQUID_SHADOW("Liquid Shadow", "Cairan & Bayangan", supportsRandomPos = true),
+    INK_DROP("Ink Drop", "Tetesan Tinta", supportsRandomPos = true),
+    SMOKE_DISSOLVE("Smoke Blur", "Asap Kabur", supportsRandomPos = true),
     FLOAT_FADE("Float Fade", "Melayang Halus", supportsRandomPos = true),
     NEON_POP("Neon Pop", "Neon Pop", supportsRandomPos = true),
     TYPEWRITER("Typewriter", "Mesin Tik", supportsRandomPos = false),
@@ -199,6 +204,7 @@ data class OverlaySettings(
     val randomPosition: Boolean = false,
     val followBeat: Boolean = false,
     val wordByWord: Boolean = true,
+    val singleWordOnly: Boolean = false,
     val lyricsOffsetSec: Float = 0f,
     // Tilt 3D & Paper Shape
     val tiltYDeg: Float = -18f,

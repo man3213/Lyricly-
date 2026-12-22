@@ -100,6 +100,7 @@ fun Live3DLyricsPreview(
                     previewMessageOverride = statusHint,
                 )
             },
+            onRelease = { view -> view.releaseResources() },
         )
     }
 }
