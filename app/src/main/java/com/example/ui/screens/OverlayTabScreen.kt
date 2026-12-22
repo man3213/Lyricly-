@@ -165,6 +165,13 @@ fun OverlayTabScreen(
                     onCheckedChange = { v -> onUpdateSettings { it.copy(alwaysOnTop = v) } },
                     testTag = "always_on_top_switch",
                 )
+                StudioSwitchRow(
+                    label = strings.floatingShortcutLabel,
+                    subtitle = strings.floatingShortcutDesc,
+                    checked = settings.floatingShortcutEnabled,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(floatingShortcutEnabled = v) } },
+                    testTag = "floating_shortcut_switch",
+                )
 
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = studio.borderSubtle)

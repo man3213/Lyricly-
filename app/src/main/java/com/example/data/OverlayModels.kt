@@ -28,15 +28,13 @@ enum class LyricAnimationStyle(val labelEn: String, val labelId: String, val sup
     TORN_NOTES("Torn Notes", "Kertas Sobek", supportsRandomPos = false),
     TORN_FIBER_BW("Torn Fiber B&W", "Kertas Robek Hitam Putih", supportsRandomPos = false),
     DANCING_SCATTER("Dancing Words", "Menari Bebas", supportsRandomPos = true),
-    LIQUID_SHADOW("Liquid Shadow", "Cairan & Bayangan", supportsRandomPos = true),
-    INK_DROP("Ink Drop", "Tetesan Tinta", supportsRandomPos = true),
-    SMOKE_DISSOLVE("Smoke Blur", "Asap Kabur", supportsRandomPos = true),
+    GRAFFITI_SPRAY("Graffiti Spray", "Grafiti Semprot", supportsRandomPos = true),
+    COMIC_POP("Comic Pop!", "Kartun Pop!", supportsRandomPos = true),
+    MARKER_TAG("Street Marker", "Spidol Jalanan", supportsRandomPos = true),
+    STICKER_BOMB("Cartoon Sticker", "Stiker Kartun", supportsRandomPos = true),
     FLOAT_FADE("Float Fade", "Melayang Halus", supportsRandomPos = true),
-    NEON_POP("Neon Pop", "Neon Pop", supportsRandomPos = true),
     TYPEWRITER("Typewriter", "Mesin Tik", supportsRandomPos = false),
     BOUNCE_WAVE("Bounce Wave", "Gelombang Pantul", supportsRandomPos = false),
-    VINYL_SPIN("Vinyl Flip", "Balik Piringan", supportsRandomPos = false),
-    GLITCH_CUT("Glitch Cut", "Potong Glitch", supportsRandomPos = true),
 }
 
 enum class IdleMotionStyle(val labelEn: String, val labelId: String) {
@@ -221,6 +219,9 @@ data class OverlaySettings(
     val clickThrough: Boolean = true,
     val noBox: Boolean = false,
     val alwaysOnTop: Boolean = true,
+    val floatingShortcutEnabled: Boolean = true,
+    val shortcutEdgeLeft: Boolean = false,
+    val shortcutYFrac: Float = 0.44f,
     val overlayOpacity: Float = 0.88f,
     val overlayScale: Float = 1.0f,
     // Branding

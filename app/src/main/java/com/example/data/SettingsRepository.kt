@@ -68,6 +68,9 @@ class SettingsRepository private constructor(context: Context) {
             clickThrough = true,
             noBox = prefs.getBoolean("noBox", false),
             alwaysOnTop = prefs.getBoolean("alwaysOnTop", true),
+            floatingShortcutEnabled = prefs.getBoolean("floatingShortcutEnabled", true),
+            shortcutEdgeLeft = prefs.getBoolean("shortcutEdgeLeft", false),
+            shortcutYFrac = prefs.getFloat("shortcutYFrac", 0.44f),
             overlayOpacity = prefs.getFloat("overlayOpacity", 0.88f),
             overlayScale = prefs.getFloat("overlayScale", 1.0f),
             backgroundPreset = enumOrDefault(
@@ -124,6 +127,9 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("showNowPlayingOverlay", s.showNowPlayingOverlay)
             .putBoolean("noBox", s.noBox)
             .putBoolean("alwaysOnTop", s.alwaysOnTop)
+            .putBoolean("floatingShortcutEnabled", s.floatingShortcutEnabled)
+            .putBoolean("shortcutEdgeLeft", s.shortcutEdgeLeft)
+            .putFloat("shortcutYFrac", s.shortcutYFrac)
             .putFloat("overlayOpacity", s.overlayOpacity)
             .putFloat("overlayScale", s.overlayScale)
             .putString("backgroundPreset", s.backgroundPreset.name)

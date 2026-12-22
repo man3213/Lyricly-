@@ -59,7 +59,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         style = Paint.Style.FILL
         color = Color.argb(145, 0, 0, 0)
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val guideBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3f
@@ -93,7 +92,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     private var lastWordChangeMs: Long = 0L
     private var lastLineChangeMs: Long = 0L
     private var prevWordSnapshot: LyricWord? = null
-    private var prevLineTextSnapshot: String? = null
 
     fun updateState(
         newSettings: OverlaySettings,
@@ -116,7 +114,9 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         this.previewMessageOverride = previewMessageOverride
 
         if (animChanged) {
-            specialEffects.releaseUnusedBitmap(newSettings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW)
+            val needsFiberBmp = newSettings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW ||
+                newSettings.animationStyle == LyricAnimationStyle.DANCING_SCATTER
+            specialEffects.releaseUnusedBitmap(needsFiberBmp)
             cachedLayoutKey = 0
             cachedTornKey = 0
         }
@@ -231,7 +231,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             lastWordChangeMs = nowElapsed
         } else {
             if (activeIdx != lastLineIdx) {
-                prevLineTextSnapshot = lines.getOrNull(lastLineIdx)?.text
                 lastLineIdx = activeIdx
                 lastLineChangeMs = nowElapsed
                 prevWordSnapshot = null
@@ -249,7 +248,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val wordEnterFrac = (wordElapsedMs / WORD_ENTER_MS.toFloat()).coerceIn(0f, 1f)
         val wordExitFrac = (wordElapsedMs / WORD_EXIT_MS.toFloat()).coerceIn(0f, 1f)
         val lineEnterFrac = (lineElapsedMs / LINE_ENTER_MS.toFloat()).coerceIn(0f, 1f)
-        val lineExitFrac = (lineElapsedMs / LINE_EXIT_MS.toFloat()).coerceIn(0f, 1f)
 
         val lineEndMs = lineWords.lastOrNull()?.endMs
             ?: lines.getOrNull(activeIdx + 1)?.startMs
@@ -333,12 +331,10 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val useNonLatinFallback = containsNonLatinScript(activeLine.text)
         val typeface = if (useNonLatinFallback) Typeface.DEFAULT_BOLD else getTypeface(settings.fontStyle)
         textPaint.typeface = typeface
-        glowPaint.typeface = typeface
 
         val align = settings.textAlign
         val paintAlign = toPaintAlign(align)
         textPaint.textAlign = paintAlign
-        glowPaint.textAlign = paintAlign
 
         val baseContentW = (width * 0.90f).coerceAtLeast(120f * density)
         val maxContentW = if (previewMode) {
@@ -357,8 +353,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             else -> activeLine.text
         }
         val activeEnterFrac = if (singleWordMode || settings.wordByWord) wordEnterFrac else lineEnterFrac
-        val activeExitFrac = if (singleWordMode) wordExitFrac else lineExitFrac
-        val activePrevText = if (singleWordMode) prevWordSnapshot?.text else if (lineElapsedMs < LINE_EXIT_MS) prevLineTextSnapshot else null
 
         val renderedBottomY: Float = when (settings.animationStyle) {
             LyricAnimationStyle.TORN_NOTES -> {
@@ -396,10 +390,15 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     stripCenterXFn = ::stripCenterX,
                 )
             }
-            LyricAnimationStyle.DANCING_SCATTER -> {
+            LyricAnimationStyle.DANCING_SCATTER,
+            LyricAnimationStyle.GRAFFITI_SPRAY,
+            LyricAnimationStyle.COMIC_POP,
+            LyricAnimationStyle.MARKER_TAG,
+            LyricAnimationStyle.STICKER_BOMB -> {
                 val danceScale = if (singleWordMode) 1.24f else 0.96f
                 textPaint.textSize = (settings.fontSizeSp * danceScale * density).coerceIn(13f * density, height * 0.34f)
-                specialEffects.drawDancingScatter(
+                specialEffects.drawDancingStyle(
+                    style = settings.animationStyle,
                     canvas = canvas,
                     line = activeLine,
                     words = lineWords,
@@ -419,112 +418,14 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     density = density,
                     elapsedSec = elapsedSec,
                     align = align,
+                    paperRoughness = settings.paperRoughness,
                 )
-            }
-            LyricAnimationStyle.LIQUID_SHADOW -> {
-                val rows = computeCachedLayout(
-                    keySeed = activeLine.startMs,
-                    text = displayText,
-                    baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.28f else 1.02f) * density,
-                    maxWidth = maxContentW,
-                    maxHeight = (height * 0.84f).coerceAtLeast(68f * density),
-                    maxLines = if (singleWordMode) 2 else 5,
-                    rowGapPx = 0f,
-                    rowPadYPx = 4f * density,
-                    useNonLatin = useNonLatinFallback,
-                )
-                textPaint.textSize = cachedFontSizePx
-                specialEffects.drawLiquidShadow(
-                    canvas = canvas,
-                    rows = rows,
-                    prevText = if (singleWordMode || lineElapsedMs < LINE_EXIT_MS) activePrevText else null,
-                    textPaint = textPaint,
-                    accentColor = accentColor,
-                    baseAlpha = baseAlpha,
-                    cx = cx,
-                    cy = cy,
-                    maxContentW = maxContentW,
-                    density = density,
-                    align = align,
-                    wordEnterFrac = activeEnterFrac,
-                    wordExitFrac = activeExitFrac,
-                    elapsedSec = elapsedSec,
-                    anchorXFn = ::anchorX,
-                )
-            }
-            LyricAnimationStyle.INK_DROP -> {
-                val rows = computeCachedLayout(
-                    keySeed = activeLine.startMs,
-                    text = displayText,
-                    baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.28f else 1.02f) * density,
-                    maxWidth = maxContentW,
-                    maxHeight = (height * 0.84f).coerceAtLeast(68f * density),
-                    maxLines = if (singleWordMode) 2 else 5,
-                    rowGapPx = 0f,
-                    rowPadYPx = 3f * density,
-                    useNonLatin = useNonLatinFallback,
-                )
-                textPaint.textSize = cachedFontSizePx
-                specialEffects.drawInkDrop(
-                    canvas = canvas,
-                    rows = rows,
-                    textPaint = textPaint,
-                    accentColor = accentColor,
-                    baseAlpha = baseAlpha,
-                    cx = cx,
-                    cy = cy,
-                    maxContentW = maxContentW,
-                    density = density,
-                    align = align,
-                    wordEnterFrac = activeEnterFrac,
-                    anchorXFn = ::anchorX,
-                )
-            }
-            LyricAnimationStyle.SMOKE_DISSOLVE -> {
-                val rows = computeCachedLayout(
-                    keySeed = activeLine.startMs,
-                    text = displayText,
-                    baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.26f else 1.02f) * density,
-                    maxWidth = maxContentW,
-                    maxHeight = (height * 0.84f).coerceAtLeast(68f * density),
-                    maxLines = if (singleWordMode) 2 else 5,
-                    rowGapPx = 0f,
-                    rowPadYPx = 4f * density,
-                    useNonLatin = useNonLatinFallback,
-                )
-                textPaint.textSize = cachedFontSizePx
-                specialEffects.drawSmokeDissolve(
-                    canvas = canvas,
-                    rows = rows,
-                    prevText = if (singleWordMode || lineElapsedMs < LINE_EXIT_MS) activePrevText else null,
-                    textPaint = textPaint,
-                    accentColor = accentColor,
-                    baseAlpha = baseAlpha,
-                    cx = cx,
-                    cy = cy,
-                    maxContentW = maxContentW,
-                    density = density,
-                    align = align,
-                    wordEnterFrac = activeEnterFrac,
-                    wordExitFrac = activeExitFrac,
-                    elapsedSec = elapsedSec,
-                    anchorXFn = ::anchorX,
-                )
-            }
-            LyricAnimationStyle.NEON_POP -> {
-                drawNeonPop(canvas, activeLine.startMs, displayText, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback)
             }
             LyricAnimationStyle.TYPEWRITER -> {
                 drawTypewriter(canvas, activeLine, lineWords, activeWordIdx, lineProgress, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, useNonLatinFallback, align, singleWordMode)
             }
             LyricAnimationStyle.BOUNCE_WAVE -> {
                 drawBounceWave(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, align, singleWordMode, useNonLatinFallback)
-            }
-            LyricAnimationStyle.VINYL_SPIN -> {
-                drawVinylFlip(canvas, activeLine.startMs, if (singleWordMode) displayText else activeLine.text, lineProgress, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback)
-            }
-            LyricAnimationStyle.GLITCH_CUT -> {
-                drawGlitchCut(canvas, activeLine.startMs, if (singleWordMode) displayText else activeLine.text, lineProgress, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, align, singleWordMode, useNonLatinFallback)
             }
             LyricAnimationStyle.FLOAT_FADE -> {
                 drawFloatFade(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback)
@@ -558,7 +459,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         lastLineIdx = -1
         lastWordIdx = -1
         prevWordSnapshot = null
-        prevLineTextSnapshot = null
     }
 
     private fun drawStatusPill(
@@ -677,53 +577,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             curY += stripH + rowGap
         }
         return cy + totalHeight / 2f
-    }
-
-    private fun drawNeonPop(
-        canvas: Canvas,
-        lineStartMs: Long,
-        text: String,
-        cx: Float,
-        cy: Float,
-        density: Float,
-        accentColor: Int,
-        baseAlpha: Int,
-        maxContentW: Float,
-        align: LyricTextAlign,
-        singleWordMode: Boolean,
-        useNonLatin: Boolean,
-    ): Float {
-        val rows = computeCachedLayout(
-            keySeed = lineStartMs,
-            text = text,
-            baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.32f else 1.04f) * density,
-            maxWidth = maxContentW,
-            maxHeight = (height * 0.84f).coerceAtLeast(68f * density),
-            maxLines = if (singleWordMode) 2 else 5,
-            rowGapPx = 0f,
-            rowPadYPx = 3f * density,
-            useNonLatin = useNonLatin,
-        )
-        textPaint.textSize = cachedFontSizePx
-        glowPaint.textSize = cachedFontSizePx
-        val paintAlign = toPaintAlign(align)
-        textPaint.textAlign = paintAlign
-        glowPaint.textAlign = paintAlign
-
-        val lineH = cachedFontSizePx * 1.24f
-        val totalH = rows.size * lineH
-        val startY = cy - totalH / 2f + cachedFontSizePx * 0.92f
-        val x = anchorX(cx, maxContentW, align)
-
-        glowPaint.color = accentColor
-        glowPaint.alpha = (baseAlpha * 0.78f).toInt()
-        glowPaint.setShadowLayer(18f * density, 0f, 0f, accentColor)
-        rows.forEachIndexed { idx, row -> canvas.drawText(row, x, startY + idx * lineH, glowPaint) }
-        glowPaint.clearShadowLayer()
-
-        textPaint.color = Color.argb(baseAlpha, 255, 255, 255)
-        rows.forEachIndexed { idx, row -> canvas.drawText(row, x, startY + idx * lineH, textPaint) }
-        return cy + totalH / 2f
     }
 
     private fun drawTypewriter(
@@ -851,115 +704,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                 x += textPaint.measureText(word.text) + spaceW
                 globalWordIdx++
             }
-        }
-        return cy + totalH / 2f
-    }
-
-    private fun drawVinylFlip(
-        canvas: Canvas,
-        lineStartMs: Long,
-        text: String,
-        progress: Float,
-        cx: Float,
-        cy: Float,
-        density: Float,
-        accentColor: Int,
-        baseAlpha: Int,
-        maxContentW: Float,
-        align: LyricTextAlign,
-        singleWordMode: Boolean,
-        useNonLatin: Boolean,
-    ): Float {
-        val flipAngle = (1f - (progress * 5f).coerceIn(0f, 1f)) * 38f
-        val rows = computeCachedLayout(
-            keySeed = lineStartMs,
-            text = text,
-            baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.24f else 0.96f) * density,
-            maxWidth = (maxContentW - 34f * density).coerceAtLeast(70f * density),
-            maxHeight = (height * 0.80f).coerceAtLeast(64f * density),
-            maxLines = if (singleWordMode) 2 else 5,
-            rowGapPx = 0f,
-            rowPadYPx = 4f * density,
-            useNonLatin = useNonLatin,
-        )
-        textPaint.textSize = cachedFontSizePx
-        textPaint.textAlign = toPaintAlign(align)
-        val maxRowW = rows.maxOfOrNull { textPaint.measureText(it) } ?: 60f * density
-        val tw = (maxRowW + 30f * density).coerceAtMost(maxContentW)
-        val lineH = cachedFontSizePx * 1.24f
-        val th = rows.size * lineH + 18f * density
-        val cardCenterX = stripCenterX(cx, maxContentW, tw, align)
-
-        canvas.save()
-        canvas.translate(cardCenterX, cy)
-        canvas.rotate(flipAngle * 0.12f)
-        paperPaint.color = Color.argb((baseAlpha * 0.86f).toInt(), 18, 13, 16)
-        canvas.drawRoundRect(-tw / 2f, -th / 2f, tw / 2f, th / 2f, 12f * density, 12f * density, paperPaint)
-
-        paperPaint.color = accentColor
-        paperPaint.alpha = baseAlpha
-        if (align == LyricTextAlign.RIGHT) {
-            canvas.drawRoundRect(tw / 2f - 5f * density, -th / 2f, tw / 2f, th / 2f, 4f * density, 4f * density, paperPaint)
-        } else {
-            canvas.drawRoundRect(-tw / 2f, -th / 2f, -tw / 2f + 5f * density, th / 2f, 4f * density, 4f * density, paperPaint)
-        }
-
-        textPaint.color = Color.argb(baseAlpha, 252, 248, 248)
-        val startY = -((rows.size - 1) * lineH) / 2f + cachedFontSizePx * 0.34f
-        val innerX = when (align) {
-            LyricTextAlign.LEFT -> -tw / 2f + 16f * density
-            LyricTextAlign.CENTER -> 0f
-            LyricTextAlign.RIGHT -> tw / 2f - 16f * density
-        }
-        rows.forEachIndexed { idx, row -> canvas.drawText(row, innerX, startY + idx * lineH, textPaint) }
-        canvas.restore()
-        return cy + th / 2f
-    }
-
-    private fun drawGlitchCut(
-        canvas: Canvas,
-        lineStartMs: Long,
-        text: String,
-        progress: Float,
-        cx: Float,
-        cy: Float,
-        density: Float,
-        accentColor: Int,
-        baseAlpha: Int,
-        elapsedSec: Float,
-        maxContentW: Float,
-        align: LyricTextAlign,
-        singleWordMode: Boolean,
-        useNonLatin: Boolean,
-    ): Float {
-        val rows = computeCachedLayout(
-            keySeed = lineStartMs,
-            text = text,
-            baseSizePx = settings.fontSizeSp * (if (singleWordMode) 1.28f else 1.0f) * density,
-            maxWidth = maxContentW,
-            maxHeight = (height * 0.82f).coerceAtLeast(64f * density),
-            maxLines = if (singleWordMode) 2 else 5,
-            rowGapPx = 0f,
-            rowPadYPx = 2f * density,
-            useNonLatin = useNonLatin,
-        )
-        textPaint.textSize = cachedFontSizePx
-        textPaint.textAlign = toPaintAlign(align)
-        val lineH = cachedFontSizePx * 1.22f
-        val totalH = rows.size * lineH
-        val startY = cy - totalH / 2f + cachedFontSizePx * 0.9f
-        val x = anchorX(cx, maxContentW, align)
-        val jitter = if (sin(elapsedSec * 19f) > 0.72f || progress < 0.12f) 4f * density else 1.2f * density
-
-        rows.forEachIndexed { idx, row ->
-            val y = startY + idx * lineH
-            textPaint.color = Color.argb((baseAlpha * 0.65f).toInt(), 0, 230, 255)
-            canvas.drawText(row, x - jitter, y, textPaint)
-            textPaint.color = accentColor
-            textPaint.alpha = (baseAlpha * 0.65f).toInt()
-            canvas.drawText(row, x + jitter, y + 1.5f * density, textPaint)
-            textPaint.color = Color.argb(baseAlpha, 255, 255, 255)
-            canvas.drawText(row, x, y, textPaint)
         }
         return cy + totalH / 2f
     }
@@ -1286,6 +1030,5 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         private const val WORD_ENTER_MS = 135L
         private const val WORD_EXIT_MS = 140L
         private const val LINE_ENTER_MS = 220L
-        private const val LINE_EXIT_MS = 220L
     }
 }

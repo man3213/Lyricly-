@@ -27,6 +27,7 @@ import com.example.data.MediaTrackInfo
 import com.example.data.OverlaySettings
 import com.example.data.PlaybackStateBus
 import com.example.data.SettingsRepository
+import com.example.security.AppIntegrityGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +50,12 @@ class LyricsOverlayService : Service() {
     private var nowPlayingParams: WindowManager.LayoutParams? = null
     private var nowPlayingWasClickThrough: Boolean? = null
 
+    private var shortcutView: FloatingShortcutView? = null
+    private var shortcutParams: WindowManager.LayoutParams? = null
+    private var shortcutExpanded: Boolean = false
+    private var shortcutDragStartX: Int = 0
+    private var shortcutDragStartY: Int = 0
+
     private var latestSettings: OverlaySettings = OverlaySettings()
     private var latestTrack: MediaTrackInfo? = null
     private var latestLyrics: LyricsState = LyricsState()
@@ -60,6 +67,10 @@ class LyricsOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         settingsRepo = SettingsRepository.getInstance(applicationContext)
+        if (!AppIntegrityGuard.isSafeToRun(this)) {
+            stopSelf()
+            return
+        }
         createNotificationChannel()
         startForegroundSafely()
         PlaybackStateBus.setOverlayServiceRunning(true)
@@ -80,7 +91,7 @@ class LyricsOverlayService : Service() {
                     lastNotifClickThrough = settings.clickThrough
                     updateNotification()
                 }
-                if (!settings.lyricsWindowEnabled && !settings.showNowPlayingOverlay) {
+                if (!settings.lyricsWindowEnabled && !settings.showNowPlayingOverlay && !settings.floatingShortcutEnabled) {
                     stopSelf()
                 }
             }
@@ -97,7 +108,12 @@ class LyricsOverlayService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 settingsRepo.update {
-                    it.copy(lyricsWindowEnabled = false, showNowPlayingOverlay = false, clickThrough = true)
+                    it.copy(
+                        lyricsWindowEnabled = false,
+                        showNowPlayingOverlay = false,
+                        floatingShortcutEnabled = false,
+                        clickThrough = true,
+                    )
                 }
                 stopSelf()
                 return START_NOT_STICKY
@@ -119,6 +135,7 @@ class LyricsOverlayService : Service() {
     override fun onDestroy() {
         removeLyricsWindow()
         removeNowPlayingWindow()
+        removeShortcutWindow()
         PlaybackStateBus.setOverlayServiceRunning(false)
         serviceScope.cancel()
         super.onDestroy()
@@ -293,6 +310,111 @@ class LyricsOverlayService : Service() {
         } else {
             removeNowPlayingWindow()
         }
+
+        // 3. Compact Floating Edge Quick Shortcut (auto-docks to edge & fades after 5s idle)
+        syncShortcutWindow(settings, track, density, screenW, screenH)
+    }
+
+    private fun syncShortcutWindow(
+        settings: OverlaySettings,
+        track: MediaTrackInfo?,
+        density: Float,
+        screenW: Int,
+        screenH: Int,
+    ) {
+        if (!settings.floatingShortcutEnabled) {
+            removeShortcutWindow()
+            return
+        }
+        val collapsedW = (46f * density).roundToInt()
+        val expandedW = (312f * density).roundToInt().coerceAtMost((screenW - 8f * density).roundToInt().coerceAtLeast(collapsedW))
+        val targetW = if (shortcutExpanded) expandedW else collapsedW
+        val targetH = (56f * density).roundToInt()
+        val posX = if (settings.shortcutEdgeLeft) 0 else (screenW - targetW).coerceAtLeast(0)
+        val posY = ((screenH * settings.shortcutYFrac) - targetH / 2f).roundToInt()
+            .coerceIn((24f * density).roundToInt(), (screenH - targetH - 24f * density).roundToInt().coerceAtLeast(0))
+
+        val view = shortcutView ?: FloatingShortcutView(
+            context = this,
+            onToggleLyrics = {
+                settingsRepo.update { it.copy(lyricsWindowEnabled = !it.lyricsWindowEnabled) }
+            },
+            onToggleLock = {
+                settingsRepo.update { it.copy(clickThrough = !it.clickThrough) }
+            },
+            onToggleSingleWord = {
+                settingsRepo.update {
+                    val next = !it.singleWordOnly
+                    it.copy(singleWordOnly = next, wordByWord = if (next) true else it.wordByWord)
+                }
+            },
+            onPlayPause = { PlaybackStateBus.togglePlayPause() },
+            onSkipNext = { PlaybackStateBus.skipNext() },
+            onOpenApp = {
+                val open = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                runCatching { startActivity(open) }
+            },
+            onDragMove = { dx, dy, isDown ->
+                val lp = shortcutParams ?: return@FloatingShortcutView
+                val sv = shortcutView ?: return@FloatingShortcutView
+                if (isDown) {
+                    shortcutDragStartX = lp.x
+                    shortcutDragStartY = lp.y
+                } else {
+                    val (sw, sh) = getScreenSizePx()
+                    lp.x = (shortcutDragStartX + dx).coerceIn(0, (sw - lp.width).coerceAtLeast(0))
+                    lp.y = (shortcutDragStartY + dy).coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+                    runCatching { windowManager.updateViewLayout(sv, lp) }
+                }
+            },
+            onDragCommitEdge = { snapLeft ->
+                val lp = shortcutParams ?: return@FloatingShortcutView
+                val (_, sh) = getScreenSizePx()
+                val newFrac = ((lp.y + lp.height / 2f) / sh.toFloat()).coerceIn(0.10f, 0.90f)
+                settingsRepo.update { it.copy(shortcutEdgeLeft = snapLeft, shortcutYFrac = newFrac) }
+            },
+            onLayoutModeChanged = { expanded, dockedLeft ->
+                shortcutExpanded = expanded
+                val lp = shortcutParams ?: return@FloatingShortcutView
+                val sv = shortcutView ?: return@FloatingShortcutView
+                val (sw, sh) = getScreenSizePx()
+                val d = resources.displayMetrics.density
+                val w = if (expanded) {
+                    (312f * d).roundToInt().coerceAtMost((sw - 8f * d).roundToInt().coerceAtLeast((46f * d).roundToInt()))
+                } else {
+                    (46f * d).roundToInt()
+                }
+                lp.width = w
+                lp.x = if (dockedLeft) 0 else (sw - w).coerceAtLeast(0)
+                lp.y = lp.y.coerceIn(0, (sh - lp.height).coerceAtLeast(0))
+                runCatching { windowManager.updateViewLayout(sv, lp) }
+            },
+        ).also { sv ->
+            val lp = buildWindowParams(
+                widthPx = targetW,
+                heightPx = targetH,
+                posX = posX,
+                posY = posY,
+                clickThrough = false,
+                alwaysOnTop = true,
+                alpha = 1.0f,
+            )
+            runCatching { windowManager.addView(sv, lp) }
+            shortcutView = sv
+            shortcutParams = lp
+        }
+
+        shortcutParams?.let { lp ->
+            lp.width = targetW
+            lp.height = targetH
+            lp.x = posX
+            lp.y = posY
+            lp.flags = computeWindowFlags(clickThrough = false, alwaysOnTop = true)
+            runCatching { windowManager.updateViewLayout(view, lp) }
+        }
+        view.updateState(settings, track?.isPlaying == true)
     }
 
     private fun buildWindowParams(
@@ -433,6 +555,16 @@ class LyricsOverlayService : Service() {
         nowPlayingWasClickThrough = null
     }
 
+    private fun removeShortcutWindow() {
+        shortcutView?.let {
+            it.release()
+            runCatching { windowManager.removeView(it) }
+        }
+        shortcutView = null
+        shortcutParams = null
+        shortcutExpanded = false
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -493,10 +625,13 @@ class LyricsOverlayService : Service() {
         const val ACTION_TOGGLE_LOCK = "com.example.lyricly.ACTION_TOGGLE_LOCK"
 
         fun sync(context: Context, settings: OverlaySettings) {
-            val wantsAny = settings.lyricsWindowEnabled || settings.showNowPlayingOverlay
+            val wantsAny = settings.lyricsWindowEnabled ||
+                settings.showNowPlayingOverlay ||
+                settings.floatingShortcutEnabled
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+            val safe = AppIntegrityGuard.isSafeToRun(context)
             val intent = Intent(context, LyricsOverlayService::class.java)
-            if (wantsAny && canOverlay) {
+            if (wantsAny && canOverlay && safe) {
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         context.startForegroundService(intent)

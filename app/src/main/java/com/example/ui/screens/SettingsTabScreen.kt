@@ -28,6 +28,11 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.ui.platform.LocalContext
+import com.example.security.AppIntegrityGuard
+import androidx.compose.runtime.remember
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -273,6 +278,13 @@ fun SettingsTabScreen(
                 onCheckedChange = { v -> onUpdateSettings { it.copy(autoConnectOverlay = v) } },
                 testTag = "auto_connect_overlay_switch",
             )
+            StudioSwitchRow(
+                label = strings.floatingShortcutLabel,
+                subtitle = strings.floatingShortcutDesc,
+                checked = settings.floatingShortcutEnabled,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(floatingShortcutEnabled = v) } },
+                testTag = "settings_floating_shortcut_switch",
+            )
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onResetPositions,
@@ -335,6 +347,52 @@ fun SettingsTabScreen(
                     }
                 }
             }
+        }
+
+        val context = LocalContext.current
+        val integrity = remember(context) { AppIntegrityGuard.verify(context) }
+        SectionHeader(strings.securitySectionTitle)
+        StudioCard {
+            val isSafe = !integrity.isTampered
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSafe) studio.successBg else studio.warningBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isSafe) Icons.Rounded.Shield else Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = if (isSafe) studio.successText else studio.warningText,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isSafe) strings.securityStatusSafe else strings.securityStatusWarning,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (isSafe) studio.successText else studio.warningText,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${strings.securityCertLabel}: ${integrity.signatureShortHash} • ${integrity.installerLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = studio.textSecondary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = strings.securityFeaturesDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = studio.textMuted,
+            )
         }
 
         Text(

@@ -1,0 +1,408 @@
+package com.example.service
+
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
+import android.widget.LinearLayout
+import com.example.R
+import com.example.data.OverlaySettings
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Compact floating accessibility-style quick shortcut bar backed by TYPE_APPLICATION_OVERLAY
+ * (no restricted AccessibilityService permission required).
+ *
+ * After 5 seconds of inactivity it automatically collapses, slides flush against the phone edge,
+ * and fades to subtle transparency so it stays out of the way during gaming or video playback.
+ */
+@SuppressLint("ViewConstructor")
+class FloatingShortcutView(
+    context: Context,
+    private val onToggleLyrics: () -> Unit,
+    private val onToggleLock: () -> Unit,
+    private val onToggleSingleWord: () -> Unit,
+    private val onPlayPause: () -> Unit,
+    private val onSkipNext: () -> Unit,
+    private val onOpenApp: () -> Unit,
+    private val onDragMove: (dx: Int, dy: Int, isDown: Boolean) -> Unit,
+    private val onDragCommitEdge: (snapLeft: Boolean) -> Unit,
+    private val onLayoutModeChanged: (expanded: Boolean, dockedLeft: Boolean) -> Unit,
+) : LinearLayout(context) {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val density = resources.displayMetrics.density
+
+    private var settings: OverlaySettings = OverlaySettings()
+    private var isPlaying: Boolean = false
+    private var isExpanded: Boolean = false
+    private var dockFraction: Float = 0f // 0f = active bubble, 1f = merged slim edge tab
+    private var dockAnimator: ValueAnimator? = null
+
+    private val handleView = ShortcutHandleView(context)
+    private val actionPanel = LinearLayout(context)
+
+    private lateinit var btnLyrics: ImageView
+    private lateinit var btnLock: ImageView
+    private lateinit var btnSingleWord: ImageView
+    private lateinit var btnPlayPause: ImageView
+    private lateinit var btnNext: ImageView
+    private lateinit var btnOpen: ImageView
+
+    private val autoDockRunnable = Runnable {
+        if (isExpanded) {
+            setExpandedInternal(false, notifyLayout = true)
+        }
+        animateDockTo(1f)
+    }
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        clipToPadding = false
+
+        buildPanel()
+        buildHandleTouch()
+        rebuildChildOrder(dockLeft = settings.shortcutEdgeLeft)
+        resetIdleTimer()
+    }
+
+    private fun buildPanel() {
+        actionPanel.orientation = HORIZONTAL
+        actionPanel.gravity = Gravity.CENTER_VERTICAL
+        val padH = (6 * density).roundToInt()
+        val padV = (4 * density).roundToInt()
+        actionPanel.setPadding(padH, padV, padH, padV)
+        actionPanel.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 24f * density
+            setColor(Color.argb(232, 18, 22, 32))
+            setStroke((1f * density).roundToInt(), Color.argb(95, 255, 255, 255))
+        }
+        actionPanel.visibility = View.GONE
+
+        btnLyrics = makeActionButton(android.R.drawable.ic_menu_view, "Toggle lirik") {
+            onToggleLyrics(); resetIdleTimer()
+        }
+        btnLock = makeActionButton(android.R.drawable.ic_lock_lock, "Kunci sentuhan") {
+            onToggleLock(); resetIdleTimer()
+        }
+        btnSingleWord = makeActionButton(android.R.drawable.ic_menu_sort_by_size, "Mode 1 kata") {
+            onToggleSingleWord(); resetIdleTimer()
+        }
+        btnPlayPause = makeActionButton(android.R.drawable.ic_media_play, "Putar / jeda") {
+            onPlayPause(); resetIdleTimer()
+        }
+        btnNext = makeActionButton(android.R.drawable.ic_media_next, "Lagu berikutnya") {
+            onSkipNext(); resetIdleTimer()
+        }
+        btnOpen = makeActionButton(android.R.drawable.ic_menu_compass, "Buka Lyricly") {
+            onOpenApp()
+            setExpandedInternal(false, notifyLayout = true)
+            resetIdleTimer()
+        }
+
+        actionPanel.addView(btnLyrics)
+        actionPanel.addView(btnLock)
+        actionPanel.addView(btnSingleWord)
+        actionPanel.addView(btnPlayPause)
+        actionPanel.addView(btnNext)
+        actionPanel.addView(btnOpen)
+    }
+
+    private fun makeActionButton(iconRes: Int, contentDesc: String, onClick: () -> Unit): ImageView {
+        val sizePx = (38 * density).roundToInt()
+        val pad = (8 * density).roundToInt()
+        return ImageView(context).apply {
+            layoutParams = LayoutParams(sizePx, sizePx).apply {
+                marginStart = (2 * density).roundToInt()
+                marginEnd = (2 * density).roundToInt()
+            }
+            setPadding(pad, pad, pad, pad)
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = contentDesc
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(40, 255, 255, 255))
+            }
+            setColorFilter(Color.WHITE)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildHandleTouch() {
+        val handleW = (44 * density).roundToInt()
+        val handleH = (52 * density).roundToInt()
+        handleView.layoutParams = LayoutParams(handleW, handleH)
+        handleView.contentDescription = "Pintasan cepat Lyricly"
+
+        var downRawX = 0f
+        var downRawY = 0f
+        var dragging = false
+        val touchSlop = 8f * density
+
+        handleView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    handler.removeCallbacks(autoDockRunnable)
+                    animateDockTo(0f, durationMs = 180L)
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    dragging = false
+                    onDragMove(0, 0, true)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                        dragging = true
+                        if (isExpanded) setExpandedInternal(false, notifyLayout = true)
+                    }
+                    if (dragging) {
+                        onDragMove(dx.roundToInt(), dy.roundToInt(), false)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        val dm = resources.displayMetrics
+                        val snapLeft = event.rawX < (dm.widthPixels / 2f)
+                        rebuildChildOrder(dockLeft = snapLeft)
+                        onDragCommitEdge(snapLeft)
+                    } else {
+                        if (dockFraction > 0.4f) {
+                            // First tap from faded edge state brings the bubble out cleanly
+                            animateDockTo(0f, durationMs = 200L)
+                            setExpandedInternal(true, notifyLayout = true)
+                        } else {
+                            setExpandedInternal(!isExpanded, notifyLayout = true)
+                        }
+                    }
+                    resetIdleTimer()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun rebuildChildOrder(dockLeft: Boolean) {
+        removeAllViews()
+        if (dockLeft) {
+            addView(handleView)
+            addView(actionPanel)
+        } else {
+            addView(actionPanel)
+            addView(handleView)
+        }
+        handleView.dockLeft = dockLeft
+        handleView.invalidate()
+    }
+
+    fun updateState(newSettings: OverlaySettings, playing: Boolean) {
+        val edgeChanged = settings.shortcutEdgeLeft != newSettings.shortcutEdgeLeft
+        settings = newSettings
+        isPlaying = playing
+        if (edgeChanged) {
+            rebuildChildOrder(dockLeft = newSettings.shortcutEdgeLeft)
+        }
+        refreshButtonVisuals()
+        handleView.updateColors(
+            accentArgb = newSettings.accentPreset.argb,
+            lyricsActive = newSettings.lyricsWindowEnabled,
+            locked = newSettings.clickThrough,
+            dockLeft = newSettings.shortcutEdgeLeft,
+        )
+    }
+
+    private fun refreshButtonVisuals() {
+        val accent = settings.accentPreset.argb
+        tintToggleButton(btnLyrics, settings.lyricsWindowEnabled, accent)
+        tintToggleButton(btnLock, settings.clickThrough, Color.parseColor("#22C55E"))
+        tintToggleButton(btnSingleWord, settings.singleWordOnly, accent)
+        btnPlayPause.setImageResource(
+            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        )
+        btnPlayPause.setColorFilter(if (isPlaying) accent else Color.WHITE)
+        btnNext.setColorFilter(Color.WHITE)
+        btnOpen.setColorFilter(Color.WHITE)
+    }
+
+    private fun tintToggleButton(view: ImageView, active: Boolean, activeColor: Int) {
+        val bg = view.background as? GradientDrawable
+        if (active) {
+            bg?.setColor(Color.argb(85, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor)))
+            view.setColorFilter(Color.WHITE)
+        } else {
+            bg?.setColor(Color.argb(32, 255, 255, 255))
+            view.setColorFilter(Color.argb(175, 220, 226, 236))
+        }
+    }
+
+    private fun setExpandedInternal(expand: Boolean, notifyLayout: Boolean) {
+        if (isExpanded == expand) return
+        isExpanded = expand
+        actionPanel.visibility = if (expand) View.VISIBLE else View.GONE
+        if (expand) {
+            animateDockTo(0f, durationMs = 180L)
+        }
+        if (notifyLayout) {
+            onLayoutModeChanged(expand, settings.shortcutEdgeLeft)
+        }
+    }
+
+    fun resetIdleTimer() {
+        handler.removeCallbacks(autoDockRunnable)
+        handler.postDelayed(autoDockRunnable, AUTO_DOCK_DELAY_MS)
+    }
+
+    private fun animateDockTo(target: Float, durationMs: Long = 320L) {
+        dockAnimator?.cancel()
+        val start = dockFraction
+        if (abs(start - target) < 0.01f) {
+            applyDockFraction(target)
+            return
+        }
+        dockAnimator = ValueAnimator.ofFloat(start, target).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                applyDockFraction(anim.animatedValue as Float)
+            }
+            start()
+        }
+    }
+
+    private fun applyDockFraction(frac: Float) {
+        dockFraction = frac.coerceIn(0f, 1f)
+        handleView.dockFraction = dockFraction
+        // Fade gently when merged into the screen edge; full crispness when active
+        alpha = if (isExpanded) 1f else (1f - dockFraction * 0.74f).coerceIn(0.26f, 1f)
+        handleView.invalidate()
+    }
+
+    fun release() {
+        handler.removeCallbacks(autoDockRunnable)
+        dockAnimator?.cancel()
+    }
+
+    override fun onDetachedFromWindow() {
+        release()
+        super.onDetachedFromWindow()
+    }
+
+    private class ShortcutHandleView(context: Context) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.3f * density
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val rect = RectF()
+
+        var dockFraction: Float = 0f
+        var dockLeft: Boolean = false
+        private var accentArgb: Int = 0xFF2F80ED.toInt()
+        private var lyricsActive: Boolean = true
+        private var locked: Boolean = true
+
+        fun updateColors(accentArgb: Int, lyricsActive: Boolean, locked: Boolean, dockLeft: Boolean) {
+            this.accentArgb = accentArgb
+            this.lyricsActive = lyricsActive
+            this.locked = locked
+            this.dockLeft = dockLeft
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val cy = h / 2f
+
+            // Morph from 36dp circle bubble -> slim 10dp edge tab flush with the phone bezel
+            val pillW = lerp(36f * density, 10f * density, dockFraction)
+            val pillH = lerp(36f * density, 46f * density, dockFraction)
+            val left = if (dockLeft) {
+                lerp(4f * density, 0f, dockFraction)
+            } else {
+                lerp(w - 4f * density - pillW, w - pillW, dockFraction)
+            }
+            val top = cy - pillH / 2f
+            rect.set(left, top, left + pillW, top + pillH)
+            val corner = lerp(18f * density, 6f * density, dockFraction)
+
+            bgPaint.color = Color.argb(
+                lerpInt(228, 190, dockFraction),
+                18,
+                24,
+                36,
+            )
+            canvas.drawRoundRect(rect, corner, corner, bgPaint)
+
+            strokePaint.color = if (lyricsActive) {
+                Color.argb(lerpInt(215, 160, dockFraction), Color.red(accentArgb), Color.green(accentArgb), Color.blue(accentArgb))
+            } else {
+                Color.argb(120, 255, 255, 255)
+            }
+            canvas.drawRoundRect(rect, corner, corner, strokePaint)
+
+            if (dockFraction < 0.62f) {
+                val contentAlpha = ((1f - dockFraction / 0.62f) * 255f).toInt().coerceIn(0, 255)
+                textPaint.textSize = 15f * density
+                textPaint.color = Color.argb(contentAlpha, 255, 255, 255)
+                val cx = rect.centerX()
+                canvas.drawText("♪", cx, cy + 5.5f * density, textPaint)
+
+                // Tiny status dot: green when gaming touch-lock active, amber when unlocked for drag
+                bgPaint.color = if (locked) {
+                    Color.argb(contentAlpha, 34, 197, 94)
+                } else {
+                    Color.argb(contentAlpha, 245, 158, 11)
+                }
+                canvas.drawCircle(cx + 8.5f * density, cy - 8.5f * density, 3.3f * density, bgPaint)
+            } else {
+                // Subtle glowing vertical bar merged cleanly into screen edge
+                val barAlpha = (((dockFraction - 0.5f) / 0.5f) * 210f).toInt().coerceIn(0, 210)
+                bgPaint.color = Color.argb(
+                    barAlpha,
+                    Color.red(accentArgb),
+                    Color.green(accentArgb),
+                    Color.blue(accentArgb),
+                )
+                val barW = 2.6f * density
+                val bx = if (dockLeft) left + 2f * density else rect.right - 2f * density - barW
+                canvas.drawRoundRect(bx, top + 9f * density, bx + barW, rect.bottom - 9f * density, barW, barW, bgPaint)
+            }
+        }
+
+        private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+        private fun lerpInt(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).roundToInt()
+    }
+
+    companion object {
+        // Auto-merges with screen edge & fades after 5 seconds of inactivity.
+        const val AUTO_DOCK_DELAY_MS = 5_000L
+    }
+}
