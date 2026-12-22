@@ -205,7 +205,8 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                     ),
                 ),
         ) {
-            val isWide = maxWidth >= 720.dp
+            val isWide = maxWidth >= 600.dp || maxWidth > maxHeight
+            val isShortLandscape = isWide && maxHeight < 520.dp
 
             Scaffold(
                 containerColor = Color.Transparent,
@@ -249,13 +250,14 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                 },
             ) { innerPadding ->
                 if (isWide) {
-                    // Wide Tablet / Foldable Studio Layout (matches Screenshot 1 & 2!)
+                    // Automatic Landscape Studio Layout (Windows / WSA / Emulator / Tablet / Landscape Phone)
+                    val outerPad = if (isShortLandscape) 8.dp else 12.dp
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(outerPad),
+                        horizontalArrangement = Arrangement.spacedBy(if (isShortLandscape) 8.dp else 12.dp),
                     ) {
                         StudioSideRail(
                             selectedTab = selectedTab,

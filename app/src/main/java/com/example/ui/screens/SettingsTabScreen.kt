@@ -23,6 +23,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -350,6 +352,79 @@ fun SettingsTabScreen(
         }
 
         val context = LocalContext.current
+        SectionHeader(strings.audioStreamSectionTitle)
+        StudioCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(studio.successBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = studio.successText,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.audioDeviceBadge,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = studio.successText,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = strings.audioDeviceDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = studio.textMuted,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = studio.borderSubtle)
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(studio.inputBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DesktopWindows,
+                        contentDescription = null,
+                        tint = studio.accentBright,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.desktopLandscapeBadge,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = studio.textPrimary,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = strings.desktopLandscapeDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = studio.textMuted,
+                    )
+                }
+            }
+        }
+
         val integrity = remember(context) { AppIntegrityGuard.verify(context) }
         SectionHeader(strings.securitySectionTitle)
         StudioCard {

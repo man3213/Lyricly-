@@ -111,4 +111,14 @@ class ExampleUnitTest {
         assertFalse(lines[0].words.isEmpty())
         assertEquals(4, lines[1].words.size)
     }
+
+    @Test
+    fun `animation catalog keeps exactly one graffiti and one cartoon style`() {
+        val names = com.example.data.LyricAnimationStyle.entries.map { it.name }.toSet()
+        assertEquals(8, names.size)
+        assertTrue(names.contains("GRAFFITI_SPRAY"))
+        assertTrue(names.contains("COMIC_POP"))
+        assertFalse(names.contains("MARKER_TAG"))
+        assertFalse(names.contains("STICKER_BOMB"))
+    }
 }

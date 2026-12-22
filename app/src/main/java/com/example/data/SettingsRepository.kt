@@ -39,10 +39,11 @@ class SettingsRepository private constructor(context: Context) {
             language = enumOrDefault(prefs.getString("language", null), AppLanguage.ID),
             lyricsWindowEnabled = prefs.getBoolean("lyricsWindowEnabled", false),
             previewEnabled = prefs.getBoolean("previewEnabled", true),
-            animationStyle = enumOrDefault(
-                prefs.getString("animationStyle", null),
-                LyricAnimationStyle.TORN_NOTES,
-            ),
+            animationStyle = when (val rawAnim = prefs.getString("animationStyle", null)) {
+                "MARKER_TAG" -> LyricAnimationStyle.GRAFFITI_SPRAY
+                "STICKER_BOMB" -> LyricAnimationStyle.COMIC_POP
+                else -> enumOrDefault(rawAnim, LyricAnimationStyle.TORN_NOTES)
+            },
             idleMotion = enumOrDefault(prefs.getString("idleMotion", null), IdleMotionStyle.OFF),
             driftMotion = enumOrDefault(prefs.getString("driftMotion", null), DriftMotionStyle.OFF),
             tornNotes60Fps = prefs.getBoolean("tornNotes60Fps", true),

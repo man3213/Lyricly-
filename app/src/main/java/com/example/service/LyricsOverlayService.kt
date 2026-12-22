@@ -22,6 +22,8 @@ import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppLanguage
+import com.example.data.LyricAnimationStyle
 import com.example.data.LyricsState
 import com.example.data.MediaTrackInfo
 import com.example.data.OverlaySettings
@@ -128,6 +130,7 @@ class LyricsOverlayService : Service() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW || level >= TRIM_MEMORY_BACKGROUND) {
+            lyricsView?.trimCaches()
             nowPlayingView?.releaseResources()
         }
     }
@@ -244,13 +247,18 @@ class LyricsOverlayService : Service() {
             }
 
             lyricsParams?.let { lp ->
-                lp.width = baseW
-                lp.height = baseH
-                lp.x = posX
-                lp.y = posY
-                lp.alpha = windowAlpha
-                lp.flags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
-                runCatching { windowManager.updateViewLayout(view, lp) }
+                val newFlags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
+                if (lp.width != baseW || lp.height != baseH || lp.x != posX || lp.y != posY ||
+                    lp.alpha != windowAlpha || lp.flags != newFlags
+                ) {
+                    lp.width = baseW
+                    lp.height = baseH
+                    lp.x = posX
+                    lp.y = posY
+                    lp.alpha = windowAlpha
+                    lp.flags = newFlags
+                    runCatching { windowManager.updateViewLayout(view, lp) }
+                }
             }
             view.updateState(
                 newSettings = settings,
@@ -298,13 +306,18 @@ class LyricsOverlayService : Service() {
             }
 
             nowPlayingParams?.let { lp ->
-                lp.width = npW
-                lp.height = npH
-                lp.x = posX
-                lp.y = posY
-                lp.alpha = windowAlpha
-                lp.flags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
-                runCatching { windowManager.updateViewLayout(view, lp) }
+                val newFlags = computeWindowFlags(settings.clickThrough, settings.alwaysOnTop)
+                if (lp.width != npW || lp.height != npH || lp.x != posX || lp.y != posY ||
+                    lp.alpha != windowAlpha || lp.flags != newFlags
+                ) {
+                    lp.width = npW
+                    lp.height = npH
+                    lp.x = posX
+                    lp.y = posY
+                    lp.alpha = windowAlpha
+                    lp.flags = newFlags
+                    runCatching { windowManager.updateViewLayout(view, lp) }
+                }
             }
             view.updateState(settings, track)
         } else {
@@ -327,9 +340,9 @@ class LyricsOverlayService : Service() {
             return
         }
         val collapsedW = (46f * density).roundToInt()
-        val expandedW = (312f * density).roundToInt().coerceAtMost((screenW - 8f * density).roundToInt().coerceAtLeast(collapsedW))
+        val expandedW = (348f * density).roundToInt().coerceAtMost((screenW - 8f * density).roundToInt().coerceAtLeast(collapsedW))
         val targetW = if (shortcutExpanded) expandedW else collapsedW
-        val targetH = (56f * density).roundToInt()
+        val targetH = if (shortcutExpanded) (86f * density).roundToInt() else (56f * density).roundToInt()
         val posX = if (settings.shortcutEdgeLeft) 0 else (screenW - targetW).coerceAtLeast(0)
         val posY = ((screenH * settings.shortcutYFrac) - targetH / 2f).roundToInt()
             .coerceIn((24f * density).roundToInt(), (screenH - targetH - 24f * density).roundToInt().coerceAtLeast(0))
@@ -347,6 +360,22 @@ class LyricsOverlayService : Service() {
                     val next = !it.singleWordOnly
                     it.copy(singleWordOnly = next, wordByWord = if (next) true else it.wordByWord)
                 }
+            },
+            onCycleAnimationStyle = {
+                val styles = LyricAnimationStyle.entries
+                var nextStyle = LyricAnimationStyle.TORN_NOTES
+                var lang = AppLanguage.ID
+                settingsRepo.update { cur ->
+                    lang = cur.language
+                    val nextIdx = (cur.animationStyle.ordinal + 1) % styles.size
+                    nextStyle = styles[nextIdx]
+                    cur.copy(
+                        animationStyle = nextStyle,
+                        typewriterEnabled = if (nextStyle == LyricAnimationStyle.TYPEWRITER) true else cur.typewriterEnabled,
+                    )
+                }
+                val label = if (lang == AppLanguage.ID) nextStyle.labelId else nextStyle.labelEn
+                shortcutView?.showStyleToast(label)
             },
             onPlayPause = { PlaybackStateBus.togglePlayPause() },
             onSkipNext = { PlaybackStateBus.skipNext() },
@@ -382,11 +411,13 @@ class LyricsOverlayService : Service() {
                 val (sw, sh) = getScreenSizePx()
                 val d = resources.displayMetrics.density
                 val w = if (expanded) {
-                    (312f * d).roundToInt().coerceAtMost((sw - 8f * d).roundToInt().coerceAtLeast((46f * d).roundToInt()))
+                    (348f * d).roundToInt().coerceAtMost((sw - 8f * d).roundToInt().coerceAtLeast((46f * d).roundToInt()))
                 } else {
                     (46f * d).roundToInt()
                 }
+                val h = if (expanded) (86f * d).roundToInt() else (56f * d).roundToInt()
                 lp.width = w
+                lp.height = h
                 lp.x = if (dockedLeft) 0 else (sw - w).coerceAtLeast(0)
                 lp.y = lp.y.coerceIn(0, (sh - lp.height).coerceAtLeast(0))
                 runCatching { windowManager.updateViewLayout(sv, lp) }
@@ -407,12 +438,15 @@ class LyricsOverlayService : Service() {
         }
 
         shortcutParams?.let { lp ->
-            lp.width = targetW
-            lp.height = targetH
-            lp.x = posX
-            lp.y = posY
-            lp.flags = computeWindowFlags(clickThrough = false, alwaysOnTop = true)
-            runCatching { windowManager.updateViewLayout(view, lp) }
+            val newFlags = computeWindowFlags(clickThrough = false, alwaysOnTop = true)
+            if (lp.width != targetW || lp.height != targetH || lp.x != posX || lp.y != posY || lp.flags != newFlags) {
+                lp.width = targetW
+                lp.height = targetH
+                lp.x = posX
+                lp.y = posY
+                lp.flags = newFlags
+                runCatching { windowManager.updateViewLayout(view, lp) }
+            }
         }
         view.updateState(settings, track?.isPlaying == true)
     }

@@ -25,10 +25,8 @@ import kotlin.random.Random
  * Lightweight, low-allocation renderer for Lyricly's special & dancing lyric styles:
  * - TORN_FIBER_BW (real macro B&W torn paper fiber collage from bundled drawable)
  * - DANCING_SCATTER (frame-clamped dancing words on B&W torn-fiber cutouts)
- * - GRAFFITI_SPRAY (street graffiti outline + offset hard shadow + spray speckles + ink drips)
- * - COMIC_POP (comic-book starburst speech badge + bold ink stroke + punchy bounce)
- * - MARKER_TAG (diagonal brush/highlighter paint swipe + ink drips + bold tag lettering)
- * - STICKER_BOMB (thick white die-cut cartoon sticker outline + pop colors + hard shadow)
+ * - GRAFFITI_SPRAY (animated aerosol mist + wet paint drips + street graffiti outline)
+ * - COMIC_POP (animated liquid waves + drifting clouds + flapping birds + comic starburst badge)
  */
 internal class LyricsSpecialEffects(private val context: Context) {
 
@@ -49,6 +47,8 @@ internal class LyricsSpecialEffects(private val context: Context) {
     private val dstRect = RectF()
     private val srcRect = Rect()
     private val scratchPath = Path()
+    private val backdropPath = Path()
+    private val birdPath = Path()
 
     private var cachedFiberKey: Int = 0
     private val cachedFiberPaths = ArrayList<Path>(6)
@@ -167,10 +167,8 @@ internal class LyricsSpecialEffects(private val context: Context) {
     /**
      * Unified non-overlapping frame-clamped "Menari Bebas" renderer powering:
      * - DANCING_SCATTER (real B&W torn paper fiber cutouts)
-     * - GRAFFITI_SPRAY (street graffiti spray paint + drips + bold outlines)
-     * - COMIC_POP (comic starburst speech bubble + thick black border + punchy pop)
-     * - MARKER_TAG (diagonal marker paint swipe + ink streaks)
-     * - STICKER_BOMB (die-cut white cartoon sticker border + vibrant pop colors)
+     * - GRAFFITI_SPRAY (animated aerosol mist + flowing drips + bold street outline)
+     * - COMIC_POP (animated cartoon waves + clouds + flying birds + comic burst bubble)
      */
     fun drawDancingStyle(
         style: LyricAnimationStyle,
@@ -205,10 +203,39 @@ internal class LyricsSpecialEffects(private val context: Context) {
         val frameTop = (viewH * 0.10f).coerceAtLeast(10f * density)
         val frameBottom = (viewH * 0.90f).coerceAtMost(viewH - 10f * density)
 
+        // Lightweight living ambient backgrounds (zero allocations, GPU-friendly for gaming)
+        when (style) {
+            LyricAnimationStyle.GRAFFITI_SPRAY -> drawGraffitiSprayBackdrop(
+                canvas = canvas,
+                left = frameLeft,
+                top = frameTop,
+                right = frameRight,
+                bottom = frameBottom,
+                accentColor = accentColor,
+                baseAlpha = baseAlpha,
+                density = density,
+                elapsedSec = elapsedSec,
+                wordEnterFrac = wordEnterFrac,
+                wordSeed = (line.startMs.toInt() * 13) + activeWordIdx * 41,
+            )
+            LyricAnimationStyle.COMIC_POP -> drawCartoonBackdrop(
+                canvas = canvas,
+                left = frameLeft,
+                top = frameTop,
+                right = frameRight,
+                bottom = frameBottom,
+                accentColor = accentColor,
+                baseAlpha = baseAlpha,
+                density = density,
+                elapsedSec = elapsedSec,
+                wordEnterFrac = wordEnterFrac,
+            )
+            else -> Unit
+        }
+
         val fmBase = textPaint.fontMetrics
         val padX = when (style) {
             LyricAnimationStyle.COMIC_POP -> 15f * density
-            LyricAnimationStyle.MARKER_TAG -> 14f * density
             else -> 11f * density
         }
         val padY = when (style) {
@@ -332,8 +359,8 @@ internal class LyricsSpecialEffects(private val context: Context) {
             val laneCy = frameTop + laneStep * (slot + 0.5f)
             val rng = Random((line.startMs.toInt() * 31) + idx * 73)
             val jitterRot = when (style) {
-                LyricAnimationStyle.GRAFFITI_SPRAY, LyricAnimationStyle.MARKER_TAG -> rng.nextFloat() * 14f - 7f
-                LyricAnimationStyle.COMIC_POP, LyricAnimationStyle.STICKER_BOMB -> rng.nextFloat() * 11f - 5.5f
+                LyricAnimationStyle.GRAFFITI_SPRAY -> rng.nextFloat() * 14f - 7f
+                LyricAnimationStyle.COMIC_POP -> rng.nextFloat() * 11f - 5.5f
                 else -> rng.nextFloat() * 9f - 4.5f
             }
             val baseXFrac = when (align) {
@@ -412,8 +439,6 @@ internal class LyricsSpecialEffects(private val context: Context) {
             LyricAnimationStyle.DANCING_SCATTER -> drawTornChipBody(canvas, text, bmp, textPaint, stripW, stripH, alpha, (wordIdx and 1) == 0, seed, density, paperRoughness)
             LyricAnimationStyle.GRAFFITI_SPRAY -> drawGraffitiSprayBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor, isCurrent)
             LyricAnimationStyle.COMIC_POP -> drawComicPopBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor)
-            LyricAnimationStyle.MARKER_TAG -> drawMarkerTagBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor)
-            LyricAnimationStyle.STICKER_BOMB -> drawStickerBombBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, density, accentColor)
             else -> Unit
         }
         canvas.restore()
@@ -590,109 +615,237 @@ internal class LyricsSpecialEffects(private val context: Context) {
     }
 
     /**
-     * Street Marker: slanted highlighter/brush paint swipe streak behind bold outlined marker text.
+     * Animated Graffiti Spray backdrop: drifting aerosol mist plumes, word-triggered
+     * expanding spray-can puffs, and smooth flowing liquid paint drips.
      */
-    private fun drawMarkerTagBody(
+    private fun drawGraffitiSprayBackdrop(
         canvas: Canvas,
-        text: String,
-        textPaint: Paint,
-        stripW: Float,
-        stripH: Float,
-        alpha: Int,
-        wordIdx: Int,
-        seed: Int,
-        density: Float,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
         accentColor: Int,
+        baseAlpha: Int,
+        density: Float,
+        elapsedSec: Float,
+        wordEnterFrac: Float,
+        wordSeed: Int,
     ) {
-        val swipeColor = pickPopColor(wordIdx, accentColor)
-        val rng = Random(seed)
-        val hw = stripW * 0.54f
-        val hh = stripH * 0.44f
-        val skew = 7f * density
-
-        scratchPath.reset()
-        scratchPath.moveTo(-hw + skew, -hh + (rng.nextFloat() - 0.5f) * 3f * density)
-        scratchPath.lineTo(hw + skew, -hh + (rng.nextFloat() - 0.5f) * 3f * density)
-        scratchPath.lineTo(hw - skew + rng.nextFloat() * 4f * density, hh + (rng.nextFloat() - 0.5f) * 3f * density)
-        scratchPath.lineTo(-hw - skew - rng.nextFloat() * 4f * density, hh + (rng.nextFloat() - 0.5f) * 3f * density)
-        scratchPath.close()
-
-        // Hard offset shadow swipe
+        val w = (right - left).coerceAtLeast(40f * density)
+        val h = (bottom - top).coerceAtLeast(40f * density)
+        val r = 16f * density
+        dstRect.set(left, top, right, bottom)
         canvas.save()
-        canvas.translate(2.8f * density, 3.5f * density)
-        fxPaint.color = Color.argb((alpha * 0.72f).toInt(), 10, 10, 12)
-        canvas.drawPath(scratchPath, fxPaint)
-        canvas.restore()
+        backdropPath.reset()
+        backdropPath.addRoundRect(dstRect, r, r, Path.Direction.CW)
+        canvas.clipPath(backdropPath)
 
-        // Expressive marker swipe fill
-        fxPaint.color = Color.argb((alpha * 0.94f).toInt(), Color.red(swipeColor), Color.green(swipeColor), Color.blue(swipeColor))
-        canvas.drawPath(scratchPath, fxPaint)
+        // Deep subtle urban mist base
+        fxPaint.color = Color.argb((baseAlpha * 0.24f).toInt(), 12, 14, 22)
+        canvas.drawRect(dstRect, fxPaint)
 
-        // Small dry-brush edge slashes
-        fiberPaint.strokeWidth = 1.8f * density
-        fiberPaint.color = fxPaint.color
-        canvas.drawLine(hw + skew * 0.6f, -hh * 0.4f, hw + skew + 7f * density, -hh * 0.4f, fiberPaint)
-        canvas.drawLine(-hw - skew * 0.6f, hh * 0.35f, -hw - skew - 6f * density, hh * 0.35f, fiberPaint)
-
-        val fm = textPaint.fontMetrics
-        val baseline = -(fm.ascent + fm.descent) / 2f
-        val useDarkText = luminance(swipeColor) > 0.56f
-
-        outlinePaint.textSize = textPaint.textSize
-        outlinePaint.typeface = textPaint.typeface
-        outlinePaint.textAlign = Paint.Align.CENTER
-        if (useDarkText) {
-            textPaint.color = Color.argb(alpha, 14, 14, 16)
-        } else {
-            outlinePaint.strokeWidth = 3.6f * density
-            outlinePaint.color = Color.argb(alpha, 10, 10, 12)
-            canvas.drawText(text, 0f, baseline, outlinePaint)
-            textPaint.color = Color.argb(alpha, 255, 255, 255)
+        // Drifting layered aerosol paint clouds (zero BlurMaskFilter for fast gaming FPS)
+        val c1 = accentColor
+        val c2 = Color.rgb(255, 92, 138)
+        val c3 = Color.rgb(66, 245, 194)
+        for (i in 0 until 4) {
+            val col = when (i) {
+                0 -> c1
+                1 -> c2
+                2 -> c3
+                else -> Color.rgb(255, 224, 51)
+            }
+            val cx = left + w * (0.18f + i * 0.22f) + sin(elapsedSec * (0.65f + i * 0.14f) + i * 1.9f) * w * 0.10f
+            val cy = top + h * (0.35f + (i % 2) * 0.30f) + cos(elapsedSec * (0.55f + i * 0.12f) + i) * h * 0.14f
+            val rx = (28f + (i % 3) * 14f) * density
+            val ry = (18f + (i % 2) * 10f) * density
+            fxPaint.color = Color.argb((baseAlpha * 0.11f).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            dstRect.set(cx - rx, cy - ry, cx + rx, cy + ry)
+            canvas.drawOval(dstRect, fxPaint)
+            fxPaint.color = Color.argb((baseAlpha * 0.08f).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            dstRect.set(cx - rx * 1.45f, cy - ry * 1.45f, cx + rx * 1.45f, cy + ry * 1.45f)
+            canvas.drawOval(dstRect, fxPaint)
         }
-        canvas.drawText(text, 0f, baseline, textPaint)
+
+        // Animated liquid paint drips flowing smoothly downward from the top mist edge
+        val dripCount = 6
+        fiberPaint.strokeWidth = 3.2f * density
+        for (d in 0 until dripCount) {
+            val col = pickPopColor(d, accentColor)
+            val dx = left + w * (0.09f + d * 0.16f)
+            val cycle = (elapsedSec * (0.28f + (d % 3) * 0.08f) + d * 0.37f) % 1f
+            val len = h * (0.10f + 0.30f * sin(cycle * PI.toFloat()).coerceAtLeast(0f))
+            val dripAlpha = (baseAlpha * (0.30f - 0.12f * cycle)).toInt().coerceAtLeast(8)
+            fiberPaint.color = Color.argb(dripAlpha, Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawLine(dx, top, dx, top + len, fiberPaint)
+            fxPaint.color = Color.argb((dripAlpha * 1.25f).toInt().coerceAtMost(255), Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawCircle(dx, top + len, 2.7f * density, fxPaint)
+        }
+
+        // Word-synced aerosol spray puff burst (expands & fades out as each word pops in)
+        val puffT = wordEnterFrac.coerceIn(0f, 1f)
+        val puffAlpha = (1f - puffT) * 0.52f
+        if (puffAlpha > 0.02f) {
+            val rng = Random(wordSeed)
+            val burstCx = left + w * (0.25f + rng.nextFloat() * 0.5f)
+            val burstCy = top + h * (0.25f + rng.nextFloat() * 0.5f)
+            val burstCol = pickPopColor(abs(wordSeed), accentColor)
+            val maxR = (38f + puffT * 46f) * density
+            for (s in 0 until 10) {
+                val angle = (s.toFloat() / 10f) * (2f * PI.toFloat()) + rng.nextFloat() * 0.35f
+                val dist = maxR * (0.35f + rng.nextFloat() * 0.65f) * (0.4f + 0.6f * puffT)
+                val sx = burstCx + cos(angle) * dist
+                val sy = burstCy + sin(angle) * dist
+                val dotR = (1.6f + rng.nextFloat() * 2.8f) * density * (1f - puffT * 0.4f)
+                fxPaint.color = Color.argb((baseAlpha * puffAlpha).toInt(), Color.red(burstCol), Color.green(burstCol), Color.blue(burstCol))
+                canvas.drawCircle(sx, sy, dotR, fxPaint)
+            }
+        }
+
+        // Slowly floating ambient spray dust specks
+        for (i in 0 until 8) {
+            val x = left + ((elapsedSec * (10f + (i % 3) * 6f) * density + i * w * 0.17f) % w)
+            val y = top + h * (0.16f + (i * 0.11f) % 0.72f) + sin(elapsedSec * 1.4f + i) * 5f * density
+            val col = if (i % 2 == 0) Color.WHITE else pickPopColor(i, accentColor)
+            fxPaint.color = Color.argb((baseAlpha * 0.34f).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawCircle(x, y, (1.1f + (i % 2) * 0.9f) * density, fxPaint)
+        }
+
+        canvas.restore()
     }
 
     /**
-     * Cartoon Sticker: thick white die-cut sticker contour hugging bold pop-colored letters
-     * with a crisp dark drop shadow underneath.
+     * Animated Cartoon Pop backdrop: rolling double-layer liquid/ocean waves,
+     * drifting cartoon clouds, flapping bird silhouettes gliding across the frame,
+     * and subtle pop speed-lines on new word hits.
      */
-    private fun drawStickerBombBody(
+    private fun drawCartoonBackdrop(
         canvas: Canvas,
-        text: String,
-        textPaint: Paint,
-        stripW: Float,
-        stripH: Float,
-        alpha: Int,
-        wordIdx: Int,
-        density: Float,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
         accentColor: Int,
+        baseAlpha: Int,
+        density: Float,
+        elapsedSec: Float,
+        wordEnterFrac: Float,
     ) {
-        val fillColor = pickPopColor(wordIdx, accentColor)
-        val fm = textPaint.fontMetrics
-        val baseline = -(fm.ascent + fm.descent) / 2f
+        val w = (right - left).coerceAtLeast(40f * density)
+        val h = (bottom - top).coerceAtLeast(40f * density)
+        val r = 16f * density
+        dstRect.set(left, top, right, bottom)
+        canvas.save()
+        backdropPath.reset()
+        backdropPath.addRoundRect(dstRect, r, r, Path.Direction.CW)
+        canvas.clipPath(backdropPath)
 
-        outlinePaint.textSize = textPaint.textSize
-        outlinePaint.typeface = textPaint.typeface
-        outlinePaint.textAlign = Paint.Align.CENTER
+        // Soft cartoon sky wash tint
+        fxPaint.color = Color.argb((baseAlpha * 0.16f).toInt(), 56, 189, 248)
+        canvas.drawRect(dstRect, fxPaint)
 
-        // Soft hard shadow beneath sticker die-cut edge
-        outlinePaint.strokeWidth = 9.5f * density
-        outlinePaint.color = Color.argb((alpha * 0.55f).toInt(), 0, 0, 0)
-        canvas.drawText(text, 2.5f * density, baseline + 3.8f * density, outlinePaint)
+        // Drifting stylized cartoon clouds
+        for (c in 0 until 2) {
+            val speed = if (c == 0) 14f else 9f
+            val rawX = ((elapsedSec * speed * density) + c * w * 0.56f) % (w + 64f * density)
+            val cx = left - 32f * density + rawX
+            val cy = top + h * (if (c == 0) 0.22f else 0.36f)
+            val scale = if (c == 0) 1.0f else 0.78f
+            fxPaint.color = Color.argb((baseAlpha * 0.24f).toInt(), 255, 255, 255)
+            canvas.drawCircle(cx, cy, 11f * scale * density, fxPaint)
+            canvas.drawCircle(cx + 12f * scale * density, cy - 3f * scale * density, 13f * scale * density, fxPaint)
+            canvas.drawCircle(cx + 25f * scale * density, cy, 10f * scale * density, fxPaint)
+        }
 
-        // Thick crisp white vinyl sticker border
-        outlinePaint.strokeWidth = 9.0f * density
-        outlinePaint.color = Color.argb(alpha, 252, 252, 252)
-        canvas.drawText(text, 0f, baseline, outlinePaint)
+        // Flapping cartoon bird silhouettes flying gracefully left-to-right
+        outlinePaint.strokeWidth = 1.9f * density
+        outlinePaint.color = Color.argb((baseAlpha * 0.58f).toInt(), 255, 255, 255)
+        for (b in 0 until 3) {
+            val speed = (22f + b * 7f) * density
+            val bx = left - 18f * density + (((elapsedSec * speed) + b * w * 0.38f) % (w + 36f * density))
+            val by = top + h * (0.19f + b * 0.11f) + sin(elapsedSec * 2.2f + b * 1.7f) * 4.5f * density
+            val span = (6.5f - b * 1.1f) * density
+            val flap = sin(elapsedSec * (7.2f + b * 0.9f) + b * 1.3f) * (3.6f * density)
+            birdPath.reset()
+            birdPath.moveTo(bx - span, by - flap)
+            birdPath.quadTo(bx - span * 0.45f, by - flap * 0.65f - 2.6f * density, bx, by)
+            birdPath.quadTo(bx + span * 0.45f, by - flap * 0.65f - 2.6f * density, bx + span, by - flap)
+            canvas.drawPath(birdPath, outlinePaint)
+        }
 
-        // Inner dark cartoon ink line for contrast
-        outlinePaint.strokeWidth = 3.4f * density
-        outlinePaint.color = Color.argb(alpha, 16, 16, 20)
-        canvas.drawText(text, 0f, baseline, outlinePaint)
+        // Rolling double-layer liquid/ocean waves along bottom of lyric frame
+        drawLiquidWaveLayer(
+            canvas = canvas,
+            left = left,
+            right = right,
+            bottom = bottom,
+            baseY = bottom - h * 0.24f,
+            amp = 6.5f * density,
+            freq = 2.2f,
+            phase = elapsedSec * 2.0f,
+            color = Color.argb((baseAlpha * 0.26f).toInt(), Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)),
+        )
+        drawLiquidWaveLayer(
+            canvas = canvas,
+            left = left,
+            right = right,
+            bottom = bottom,
+            baseY = bottom - h * 0.14f,
+            amp = 5.2f * density,
+            freq = 2.8f,
+            phase = -elapsedSec * 2.5f + 1.4f,
+            color = Color.argb((baseAlpha * 0.30f).toInt(), 56, 189, 248),
+        )
 
-        // Vibrant pop core fill
-        textPaint.color = Color.argb(alpha, Color.red(fillColor), Color.green(fillColor), Color.blue(fillColor))
-        canvas.drawText(text, 0f, baseline, textPaint)
+        // Subtle cartoon radial pop lines on active word hit
+        val popFrac = (1f - wordEnterFrac.coerceIn(0f, 1f))
+        if (popFrac > 0.08f) {
+            val midX = (left + right) / 2f
+            val midY = (top + bottom) / 2f
+            val innerR = (28f + (1f - popFrac) * 18f) * density
+            val outerR = innerR + (10f + popFrac * 10f) * density
+            outlinePaint.strokeWidth = 2.0f * density
+            outlinePaint.color = Color.argb((baseAlpha * popFrac * 0.40f).toInt(), 255, 224, 51)
+            for (i in 0 until 8) {
+                val a = (i.toFloat() / 8f) * (2f * PI.toFloat())
+                canvas.drawLine(
+                    midX + cos(a) * innerR,
+                    midY + sin(a) * innerR * 0.65f,
+                    midX + cos(a) * outerR,
+                    midY + sin(a) * outerR * 0.65f,
+                    outlinePaint,
+                )
+            }
+        }
+
+        canvas.restore()
+    }
+
+    private fun drawLiquidWaveLayer(
+        canvas: Canvas,
+        left: Float,
+        right: Float,
+        bottom: Float,
+        baseY: Float,
+        amp: Float,
+        freq: Float,
+        phase: Float,
+        color: Int,
+    ) {
+        val w = (right - left).coerceAtLeast(1f)
+        val steps = 10
+        backdropPath.reset()
+        backdropPath.moveTo(left, bottom)
+        for (i in 0..steps) {
+            val frac = i.toFloat() / steps.toFloat()
+            val x = left + w * frac
+            val y = baseY + sin(frac * freq * PI.toFloat() * 2f + phase) * amp
+            backdropPath.lineTo(x, y)
+        }
+        backdropPath.lineTo(right, bottom)
+        backdropPath.close()
+        fxPaint.color = color
+        canvas.drawPath(backdropPath, fxPaint)
     }
 
     private fun pickPopColor(index: Int, accentColor: Int): Int = when (index % 5) {

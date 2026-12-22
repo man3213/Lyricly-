@@ -130,6 +130,17 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Releases optional non-essential caches on gaming memory pressure without tearing down the view. */
+    fun trimCaches() {
+        specialEffects.releaseUnusedBitmap(
+            needsFiberBitmap = settings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW ||
+                settings.animationStyle == LyricAnimationStyle.DANCING_SCATTER,
+        )
+        cachedTornPaths.clear()
+        cachedTornKey = 0
+        cachedTypefaces.clear()
+    }
+
     /** Frees optional bitmap and path caches on service destroy / trimMemory / view detach. */
     fun releaseResources() {
         specialEffects.releaseAll()
@@ -470,9 +481,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             }
             LyricAnimationStyle.DANCING_SCATTER,
             LyricAnimationStyle.GRAFFITI_SPRAY,
-            LyricAnimationStyle.COMIC_POP,
-            LyricAnimationStyle.MARKER_TAG,
-            LyricAnimationStyle.STICKER_BOMB -> {
+            LyricAnimationStyle.COMIC_POP -> {
                 val danceScale = if (singleWordMode) 1.24f else 0.96f
                 textPaint.textSize = (settings.fontSizeSp * danceScale * density).coerceIn(13f * density, height * 0.34f)
                 val wordsForRender = if (typewriterOn && activeWordObj != null) {
@@ -546,7 +555,12 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
         canvas.restore()
 
+        val hasAmbientBackdrop = (currentLive.isPlaying || previewMode) && (
+            settings.animationStyle == LyricAnimationStyle.GRAFFITI_SPRAY ||
+                settings.animationStyle == LyricAnimationStyle.COMIC_POP
+            )
         val shouldAnimate = currentLive.isPlaying ||
+            hasAmbientBackdrop ||
             settings.idleMotion != IdleMotionStyle.OFF ||
             settings.driftMotion != DriftMotionStyle.OFF ||
             wordEnterFrac < 1f ||
@@ -1220,13 +1234,20 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
     private fun scheduleNextFrame(nowElapsed: Long, isPlaying: Boolean) {
         // Strict ~60fps cap even on 120Hz/144Hz gaming screens for minimal RAM/GPU/battery usage.
+        // When paused with no active animation, drop to a gentle 350ms check to leave full CPU/GPU to games.
         val targetInterval = when {
-            !isPlaying && !repositionMode -> 180L
+            !isPlaying && !repositionMode -> 350L
             settings.tornNotes60Fps -> 16L
             else -> 33L
         }
         val elapsed = nowElapsed - lastFrameDrawMs
-        val delayMs = (targetInterval - elapsed).coerceAtLeast(if (settings.tornNotes60Fps) 14L else 28L)
+        val delayMs = (targetInterval - elapsed).coerceAtLeast(
+            when {
+                !isPlaying && !repositionMode -> 240L
+                settings.tornNotes60Fps -> 14L
+                else -> 28L
+            },
+        )
         lastFrameDrawMs = nowElapsed
         postInvalidateDelayed(delayMs)
     }

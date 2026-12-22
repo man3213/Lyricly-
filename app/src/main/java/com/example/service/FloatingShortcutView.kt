@@ -35,6 +35,7 @@ class FloatingShortcutView(
     private val onToggleLyrics: () -> Unit,
     private val onToggleLock: () -> Unit,
     private val onToggleSingleWord: () -> Unit,
+    private val onCycleAnimationStyle: () -> Unit,
     private val onPlayPause: () -> Unit,
     private val onSkipNext: () -> Unit,
     private val onOpenApp: () -> Unit,
@@ -53,32 +54,70 @@ class FloatingShortcutView(
     private var dockAnimator: ValueAnimator? = null
 
     private val handleView = ShortcutHandleView(context)
+    private val barRow = LinearLayout(context)
     private val actionPanel = LinearLayout(context)
+    private val styleToastView = android.widget.TextView(context)
 
     private lateinit var btnLyrics: ImageView
     private lateinit var btnLock: ImageView
+    private lateinit var btnAnimStyle: ImageView
     private lateinit var btnSingleWord: ImageView
     private lateinit var btnPlayPause: ImageView
     private lateinit var btnNext: ImageView
     private lateinit var btnOpen: ImageView
 
     private val autoDockRunnable = Runnable {
+        styleToastView.visibility = View.GONE
         if (isExpanded) {
             setExpandedInternal(false, notifyLayout = true)
         }
         animateDockTo(1f)
     }
 
+    private val hideToastRunnable = Runnable {
+        styleToastView.visibility = View.GONE
+    }
+
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
         clipChildren = false
         clipToPadding = false
 
+        barRow.orientation = HORIZONTAL
+        barRow.gravity = Gravity.CENTER_VERTICAL
+        barRow.clipChildren = false
+        barRow.clipToPadding = false
+
+        buildStyleToast()
         buildPanel()
         buildHandleTouch()
+        addView(styleToastView)
+        addView(barRow)
         rebuildChildOrder(dockLeft = settings.shortcutEdgeLeft)
         resetIdleTimer()
+    }
+
+    private fun buildStyleToast() {
+        val padH = (10 * density).roundToInt()
+        val padV = (3 * density).roundToInt()
+        styleToastView.apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (4 * density).roundToInt()
+            }
+            setPadding(padH, padV, padH, padV)
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12f * density
+                setColor(Color.argb(235, 16, 22, 34))
+                setStroke((1f * density).roundToInt(), Color.argb(120, 255, 255, 255))
+            }
+            visibility = View.GONE
+        }
     }
 
     private fun buildPanel() {
@@ -101,6 +140,9 @@ class FloatingShortcutView(
         btnLock = makeActionButton(android.R.drawable.ic_lock_lock, "Kunci sentuhan") {
             onToggleLock(); resetIdleTimer()
         }
+        btnAnimStyle = makeActionButton(android.R.drawable.ic_menu_gallery, "Ganti gaya animasi lirik") {
+            onCycleAnimationStyle(); resetIdleTimer()
+        }
         btnSingleWord = makeActionButton(android.R.drawable.ic_menu_sort_by_size, "Mode 1 kata") {
             onToggleSingleWord(); resetIdleTimer()
         }
@@ -118,6 +160,7 @@ class FloatingShortcutView(
 
         actionPanel.addView(btnLyrics)
         actionPanel.addView(btnLock)
+        actionPanel.addView(btnAnimStyle)
         actionPanel.addView(btnSingleWord)
         actionPanel.addView(btnPlayPause)
         actionPanel.addView(btnNext)
@@ -125,7 +168,7 @@ class FloatingShortcutView(
     }
 
     private fun makeActionButton(iconRes: Int, contentDesc: String, onClick: () -> Unit): ImageView {
-        val sizePx = (38 * density).roundToInt()
+        val sizePx = (36 * density).roundToInt()
         val pad = (8 * density).roundToInt()
         return ImageView(context).apply {
             layoutParams = LayoutParams(sizePx, sizePx).apply {
@@ -204,13 +247,14 @@ class FloatingShortcutView(
     }
 
     private fun rebuildChildOrder(dockLeft: Boolean) {
-        removeAllViews()
+        gravity = if (dockLeft) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.END or Gravity.CENTER_VERTICAL
+        barRow.removeAllViews()
         if (dockLeft) {
-            addView(handleView)
-            addView(actionPanel)
+            barRow.addView(handleView)
+            barRow.addView(actionPanel)
         } else {
-            addView(actionPanel)
-            addView(handleView)
+            barRow.addView(actionPanel)
+            barRow.addView(handleView)
         }
         handleView.dockLeft = dockLeft
         handleView.invalidate()
@@ -232,10 +276,18 @@ class FloatingShortcutView(
         )
     }
 
+    fun showStyleToast(label: String) {
+        styleToastView.text = label
+        styleToastView.visibility = View.VISIBLE
+        handler.removeCallbacks(hideToastRunnable)
+        handler.postDelayed(hideToastRunnable, 1_700L)
+    }
+
     private fun refreshButtonVisuals() {
         val accent = settings.accentPreset.argb
         tintToggleButton(btnLyrics, settings.lyricsWindowEnabled, accent)
         tintToggleButton(btnLock, settings.clickThrough, Color.parseColor("#22C55E"))
+        tintToggleButton(btnAnimStyle, true, accent)
         tintToggleButton(btnSingleWord, settings.singleWordOnly, accent)
         btnPlayPause.setImageResource(
             if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
@@ -260,6 +312,10 @@ class FloatingShortcutView(
         if (isExpanded == expand) return
         isExpanded = expand
         actionPanel.visibility = if (expand) View.VISIBLE else View.GONE
+        if (!expand) {
+            handler.removeCallbacks(hideToastRunnable)
+            styleToastView.visibility = View.GONE
+        }
         if (expand) {
             animateDockTo(0f, durationMs = 180L)
         }
@@ -300,6 +356,7 @@ class FloatingShortcutView(
 
     fun release() {
         handler.removeCallbacks(autoDockRunnable)
+        handler.removeCallbacks(hideToastRunnable)
         dockAnimator?.cancel()
     }
 
