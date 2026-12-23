@@ -92,8 +92,25 @@ class LyricsRepository private constructor(
         }
     }
 
-    suspend fun searchOnline(query: String): List<LyricsSearchResult> = withContext(Dispatchers.IO) {
-        multiClient.searchInteractive(query)
+    suspend fun searchOnline(
+        query: String,
+        targetTrack: MediaTrackInfo? = null,
+    ): List<LyricsSearchResult> = withContext(Dispatchers.IO) {
+        multiClient.searchInteractive(query, targetTrack)
+    }
+
+    suspend fun findLyricsForDraft(
+        title: String,
+        artist: String,
+        durationMs: Long,
+    ): LyricsSearchResult? = withContext(Dispatchers.IO) {
+        val draftTrack = MediaTrackInfo(
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            source = MusicSource.OFFLINE,
+        )
+        multiClient.findBestLyrics(draftTrack)
     }
 
     suspend fun applySearchResult(track: MediaTrackInfo, result: LyricsSearchResult): LyricsState =

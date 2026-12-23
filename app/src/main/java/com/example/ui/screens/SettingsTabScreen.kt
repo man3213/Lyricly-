@@ -29,10 +29,8 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.ui.platform.LocalContext
 import com.example.security.AppIntegrityGuard
@@ -330,39 +328,6 @@ fun SettingsTabScreen(
                 testTag = "settings_floating_shortcut_switch",
             )
             Spacer(Modifier.height(8.dp))
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = studio.inputBg,
-                border = BorderStroke(1.dp, studio.borderSubtle),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = studio.accentBright,
-                        modifier = Modifier.size(19.dp),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.qsTileTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = studio.textPrimary,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = strings.qsTileDesc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = studio.textMuted,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onResetPositions,
                 modifier = Modifier.fillMaxWidth().testTag("reset_positions_button"),
@@ -378,40 +343,6 @@ fun SettingsTabScreen(
                 Spacer(Modifier.width(6.dp))
                 Text(strings.resetPositions, color = studio.textPrimary)
             }
-        }
-
-        SectionHeader(strings.powerSaveSectionTitle)
-        StudioCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.BatterySaver,
-                    contentDescription = null,
-                    tint = studio.successText,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                StudioSwitchRow(
-                    label = strings.powerSaveAutoPauseLabel,
-                    subtitle = strings.powerSaveAutoPauseDesc,
-                    checked = settings.powerSaveAutoPause,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(powerSaveAutoPause = v) } },
-                    testTag = "power_save_auto_pause_switch",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            HorizontalDivider(color = studio.borderSubtle)
-            Spacer(Modifier.height(6.dp))
-            StudioSwitchRow(
-                label = strings.pauseInLandscapeLabel,
-                subtitle = strings.pauseInLandscapeDesc,
-                checked = settings.pauseInLandscapeGames,
-                onCheckedChange = { v -> onUpdateSettings { it.copy(pauseInLandscapeGames = v) } },
-                testTag = "pause_in_landscape_switch",
-            )
         }
 
         SectionHeader(strings.savedLyricsTitle)

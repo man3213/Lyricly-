@@ -53,7 +53,6 @@ class SettingsRepository private constructor(context: Context) {
             singleWordOnly = prefs.getBoolean("singleWordOnly", false),
             typewriterEnabled = prefs.getBoolean("typewriterEnabled", false),
             lyricsOffsetSec = prefs.getFloat("lyricsOffsetSec", 0f),
-            perSongOffsetsSec = decodeSongOffsets(prefs.getString("perSongOffsetsSec", null)),
             tiltYDeg = prefs.getFloat("tiltYDeg", -18f),
             tiltXDeg = prefs.getFloat("tiltXDeg", 0f),
             tiltZDeg = prefs.getFloat("tiltZDeg", 0f),
@@ -72,8 +71,6 @@ class SettingsRepository private constructor(context: Context) {
             noBox = prefs.getBoolean("noBox", false),
             alwaysOnTop = prefs.getBoolean("alwaysOnTop", true),
             floatingShortcutEnabled = prefs.getBoolean("floatingShortcutEnabled", true),
-            powerSaveAutoPause = prefs.getBoolean("powerSaveAutoPause", true),
-            pauseInLandscapeGames = prefs.getBoolean("pauseInLandscapeGames", false),
             shortcutEdgeLeft = prefs.getBoolean("shortcutEdgeLeft", false),
             shortcutYFrac = prefs.getFloat("shortcutYFrac", 0.44f),
             overlayOpacity = prefs.getFloat("overlayOpacity", 0.88f),
@@ -83,7 +80,6 @@ class SettingsRepository private constructor(context: Context) {
                 AppBackgroundPreset.OCEAN_BLUE,
             ),
             accentPreset = enumOrDefault(prefs.getString("accentPreset", null), AccentPreset.BLUE),
-            albumArtTintEnabled = prefs.getBoolean("albumArtTintEnabled", false),
             fontStyle = enumOrDefault(prefs.getString("fontStyle", null), LyricFontStyle.MARKER_NOTE),
             fontSizeSp = prefs.getFloat("fontSizeSp", 22f),
             cornerRadiusDp = prefs.getFloat("cornerRadiusDp", 16f),
@@ -122,7 +118,6 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("singleWordOnly", s.singleWordOnly)
             .putBoolean("typewriterEnabled", s.typewriterEnabled)
             .putFloat("lyricsOffsetSec", s.lyricsOffsetSec)
-            .putString("perSongOffsetsSec", encodeSongOffsets(s.perSongOffsetsSec))
             .putFloat("tiltYDeg", s.tiltYDeg)
             .putFloat("tiltXDeg", s.tiltXDeg)
             .putFloat("tiltZDeg", s.tiltZDeg)
@@ -136,15 +131,12 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("noBox", s.noBox)
             .putBoolean("alwaysOnTop", s.alwaysOnTop)
             .putBoolean("floatingShortcutEnabled", s.floatingShortcutEnabled)
-            .putBoolean("powerSaveAutoPause", s.powerSaveAutoPause)
-            .putBoolean("pauseInLandscapeGames", s.pauseInLandscapeGames)
             .putBoolean("shortcutEdgeLeft", s.shortcutEdgeLeft)
             .putFloat("shortcutYFrac", s.shortcutYFrac)
             .putFloat("overlayOpacity", s.overlayOpacity)
             .putFloat("overlayScale", s.overlayScale)
             .putString("backgroundPreset", s.backgroundPreset.name)
             .putString("accentPreset", s.accentPreset.name)
-            .putBoolean("albumArtTintEnabled", s.albumArtTintEnabled)
             .putString("fontStyle", s.fontStyle.name)
             .putFloat("fontSizeSp", s.fontSizeSp)
             .putFloat("cornerRadiusDp", s.cornerRadiusDp)
@@ -182,56 +174,6 @@ class SettingsRepository private constructor(context: Context) {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: SettingsRepository(context).also { INSTANCE = it }
             }
-        }
-
-        internal fun encodeSongOffsets(map: Map<String, Float>): String {
-            if (map.isEmpty()) return ""
-            val sb = StringBuilder(map.size * 24)
-            for ((k, v) in map) {
-                if (k.isBlank()) continue
-                if (sb.isNotEmpty()) sb.append('\n')
-                val escapedKey = k.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
-                sb.append(escapedKey).append('\t').append(v)
-            }
-            return sb.toString()
-        }
-
-        internal fun decodeSongOffsets(raw: String?): Map<String, Float> {
-            if (raw.isNullOrBlank()) return emptyMap()
-            val result = LinkedHashMap<String, Float>()
-            for (line in raw.split('\n')) {
-                val tabIdx = line.lastIndexOf('\t')
-                if (tabIdx <= 0) continue
-                val rawKey = line.substring(0, tabIdx)
-                val valStr = line.substring(tabIdx + 1)
-                val parsed = valStr.toFloatOrNull()?.takeIf { it.isFinite() } ?: continue
-                result[unescapeKey(rawKey)] = parsed.coerceIn(-5f, 5f)
-            }
-            return result
-        }
-
-        private fun unescapeKey(raw: String): String {
-            val sb = StringBuilder(raw.length)
-            var i = 0
-            while (i < raw.length) {
-                val c = raw[i]
-                if (c == '\\' && i + 1 < raw.length) {
-                    when (raw[i + 1]) {
-                        't' -> sb.append('\t')
-                        'n' -> sb.append('\n')
-                        '\\' -> sb.append('\\')
-                        else -> {
-                            sb.append(c)
-                            sb.append(raw[i + 1])
-                        }
-                    }
-                    i += 2
-                } else {
-                    sb.append(c)
-                    i += 1
-                }
-            }
-            return sb.toString()
         }
     }
 }

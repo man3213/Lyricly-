@@ -36,6 +36,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Tune
@@ -84,7 +86,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
-import com.example.data.AlbumArtColorExtractor
 import com.example.data.AppLanguage
 import com.example.data.LyricAnimationStyle
 import com.example.data.NowPlayingLayout
@@ -96,6 +97,7 @@ import com.example.ui.components.SetupPermissionBanner
 import com.example.ui.components.StudioSwitch
 import com.example.ui.screens.EditLyricsSheet
 import com.example.ui.screens.LyricsTabScreen
+import com.example.ui.screens.OfflineTabScreen
 import com.example.ui.screens.OverlayTabScreen
 import com.example.ui.screens.SettingsTabScreen
 import com.example.ui.theme.LocalStudioColors
@@ -111,6 +113,13 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
     val track by vm.activeTrack.collectAsStateWithLifecycle()
     val lyricsState by vm.lyricsState.collectAsStateWithLifecycle()
     val customLyrics by vm.customLyrics.collectAsStateWithLifecycle()
+    val offlineTracks by vm.offlineTracks.collectAsStateWithLifecycle()
+    val playlistSummaries by vm.playlistSummaries.collectAsStateWithLifecycle()
+    val offlineCrossRefs by vm.offlineCrossRefs.collectAsStateWithLifecycle()
+    val offlinePlayback by vm.offlinePlayback.collectAsStateWithLifecycle()
+    val offlineSubTab by vm.offlineSubTab.collectAsStateWithLifecycle()
+    val selectedPlaylistId by vm.selectedPlaylistId.collectAsStateWithLifecycle()
+    val isImportingOffline by vm.isImportingOffline.collectAsStateWithLifecycle()
     val selectedTab by vm.selectedTab.collectAsStateWithLifecycle()
     val overlaySubTab by vm.overlaySubTab.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
@@ -183,20 +192,11 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
         }
     }
 
-    val dynamicTintArgb = remember(settings.albumArtTintEnabled, track?.songKey, track?.albumArt) {
-        if (settings.albumArtTintEnabled) AlbumArtColorExtractor.extractTintArgb(track) else null
-    }
-    val resolvedAccentColor = dynamicTintArgb?.let { Color(it) } ?: settings.accentPreset.color
-    val resolvedAccentBright = dynamicTintArgb?.let { Color(AlbumArtColorExtractor.deriveBrightArgb(it)) }
-        ?: settings.accentPreset.bright
-    val resolvedAccentGlow = dynamicTintArgb?.let { Color(AlbumArtColorExtractor.deriveGlowArgb(it)) }
-        ?: settings.accentPreset.glow
-
     LyriclyTheme(
         backgroundPreset = settings.backgroundPreset,
-        accentColor = resolvedAccentColor,
-        accentBright = resolvedAccentBright,
-        accentGlow = resolvedAccentGlow,
+        accentColor = settings.accentPreset.color,
+        accentBright = settings.accentPreset.bright,
+        accentGlow = settings.accentPreset.glow,
     ) {
         val studio = LocalStudioColors.current
         SideEffect {
@@ -233,6 +233,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                                 val (label, activeIcon, inactiveIcon) = when (tab) {
                                     StudioTab.LYRICS -> Triple(strings.tabLyrics, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic)
                                     StudioTab.OVERLAY -> Triple(strings.tabOverlay, Icons.Filled.Layers, Icons.Outlined.Layers)
+                                    StudioTab.OFFLINE -> Triple(strings.tabOffline, Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic)
                                     StudioTab.SETTINGS -> Triple(strings.tabSettings, Icons.Filled.Tune, Icons.Outlined.Tune)
                                 }
                                 NavigationBarItem(
@@ -291,7 +292,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                                 onToggleLyricsWindow = vm::toggleLyricsWindow,
                                 onLanguageChange = { lang -> vm.updateSettings { it.copy(language = lang) } },
                             )
-                            if (!permissions.allCoreGranted) {
+                            if (!permissions.allCoreGranted && selectedTab != StudioTab.OFFLINE) {
                                 SetupPermissionBanner(
                                     text = strings.setupNeededBanner,
                                     actionLabel = strings.grantButton,
@@ -309,13 +310,21 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                             ActiveTabContent(
                                 selectedTab = selectedTab,
                                 overlaySubTab = overlaySubTab,
+                                offlineSubTab = offlineSubTab,
                                 settings = settings,
-                                track = track,
                                 permissions = permissions,
                                 customLyrics = customLyrics,
+                                offlineTracks = offlineTracks,
+                                playlistSummaries = playlistSummaries,
+                                offlineCrossRefs = offlineCrossRefs,
+                                selectedPlaylistId = selectedPlaylistId,
+                                offlinePlayback = offlinePlayback,
+                                isImportingOffline = isImportingOffline,
                                 strings = strings,
                                 searchQuery = searchQuery,
                                 onSelectOverlaySubTab = vm::selectOverlaySubTab,
+                                onSelectOfflineSubTab = vm::selectOfflineSubTab,
+                                onOpenPlaylist = vm::openPlaylist,
                                 onToggleNowPlayingOverlay = vm::toggleNowPlayingOverlay,
                                 onUpdateSettings = vm::updateSettings,
                                 onRequestOverlayPermission = openOverlaySettings,
@@ -327,6 +336,23 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                                 },
                                 onResetPositions = vm::resetPositions,
                                 onDeleteCustomLyrics = vm::deleteCustomLyrics,
+                                onInspectAudio = vm::inspectOfflineAudio,
+                                onReadLyricsFile = vm::readOfflineLyricsFile,
+                                onAutoFindLyrics = vm::findLyricsForOfflineDraft,
+                                onImportTrack = vm::importOfflineTrack,
+                                onPlayOfflineTrack = vm::playOfflineTrack,
+                                onPlayPlaylist = vm::playPlaylist,
+                                onEditOfflineTrackLyrics = vm::editOfflineTrackLyrics,
+                                onUpdateOfflineTrackMeta = vm::updateOfflineTrackMeta,
+                                onDeleteOfflineTrack = vm::deleteOfflineTrack,
+                                onToggleOfflineRepeat = vm::toggleOfflineRepeat,
+                                onToggleOfflineShuffle = vm::toggleOfflineShuffle,
+                                onStopOfflinePlayback = vm::stopOfflinePlayback,
+                                onCreatePlaylist = vm::createPlaylist,
+                                onRenamePlaylist = vm::renamePlaylist,
+                                onDeletePlaylist = vm::deletePlaylist,
+                                onSetTrackInPlaylist = vm::setTrackInPlaylist,
+                                onAddTracksToPlaylist = vm::addTracksToPlaylist,
                             )
                             Spacer(Modifier.height(16.dp))
                         }
@@ -364,7 +390,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                             onLanguageChange = { lang -> vm.updateSettings { it.copy(language = lang) } },
                         )
 
-                        if (!permissions.allCoreGranted && selectedTab != StudioTab.SETTINGS) {
+                        if (!permissions.allCoreGranted && selectedTab != StudioTab.SETTINGS && selectedTab != StudioTab.OFFLINE) {
                             SetupPermissionBanner(
                                 text = strings.setupNeededBanner,
                                 actionLabel = strings.grantButton,
@@ -400,13 +426,21 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                         ActiveTabContent(
                             selectedTab = selectedTab,
                             overlaySubTab = overlaySubTab,
+                            offlineSubTab = offlineSubTab,
                             settings = settings,
-                            track = track,
                             permissions = permissions,
                             customLyrics = customLyrics,
+                            offlineTracks = offlineTracks,
+                            playlistSummaries = playlistSummaries,
+                            offlineCrossRefs = offlineCrossRefs,
+                            selectedPlaylistId = selectedPlaylistId,
+                            offlinePlayback = offlinePlayback,
+                            isImportingOffline = isImportingOffline,
                             strings = strings,
                             searchQuery = searchQuery,
                             onSelectOverlaySubTab = vm::selectOverlaySubTab,
+                            onSelectOfflineSubTab = vm::selectOfflineSubTab,
+                            onOpenPlaylist = vm::openPlaylist,
                             onToggleNowPlayingOverlay = vm::toggleNowPlayingOverlay,
                             onUpdateSettings = vm::updateSettings,
                             onRequestOverlayPermission = openOverlaySettings,
@@ -418,6 +452,23 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                             },
                             onResetPositions = vm::resetPositions,
                             onDeleteCustomLyrics = vm::deleteCustomLyrics,
+                            onInspectAudio = vm::inspectOfflineAudio,
+                            onReadLyricsFile = vm::readOfflineLyricsFile,
+                            onAutoFindLyrics = vm::findLyricsForOfflineDraft,
+                            onImportTrack = vm::importOfflineTrack,
+                            onPlayOfflineTrack = vm::playOfflineTrack,
+                            onPlayPlaylist = vm::playPlaylist,
+                            onEditOfflineTrackLyrics = vm::editOfflineTrackLyrics,
+                            onUpdateOfflineTrackMeta = vm::updateOfflineTrackMeta,
+                            onDeleteOfflineTrack = vm::deleteOfflineTrack,
+                            onToggleOfflineRepeat = vm::toggleOfflineRepeat,
+                            onToggleOfflineShuffle = vm::toggleOfflineShuffle,
+                            onStopOfflinePlayback = vm::stopOfflinePlayback,
+                            onCreatePlaylist = vm::createPlaylist,
+                            onRenamePlaylist = vm::renamePlaylist,
+                            onDeletePlaylist = vm::deletePlaylist,
+                            onSetTrackInPlaylist = vm::setTrackInPlaylist,
+                            onAddTracksToPlaylist = vm::addTracksToPlaylist,
                         )
 
                         Spacer(Modifier.height(12.dp))
@@ -438,6 +489,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                     onFetchOnline = vm::fetchLyricsOnline,
                     onSearchOnline = vm::searchLyricsOnline,
                     onApplySearchResult = vm::applySearchResult,
+                    onReadLyricsFile = vm::readOfflineLyricsFile,
                     onReset = vm::resetCurrentTrackLyrics,
                 )
             }
@@ -480,6 +532,7 @@ private fun StudioSideRail(
                 val (label, activeIcon, inactiveIcon) = when (tab) {
                     StudioTab.LYRICS -> Triple(strings.tabLyrics, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic)
                     StudioTab.OVERLAY -> Triple(strings.tabOverlay, Icons.Filled.Layers, Icons.Outlined.Layers)
+                    StudioTab.OFFLINE -> Triple(strings.tabOffline, Icons.AutoMirrored.Filled.QueueMusic, Icons.AutoMirrored.Outlined.QueueMusic)
                     StudioTab.SETTINGS -> Triple(strings.tabSettings, Icons.Filled.Tune, Icons.Outlined.Tune)
                 }
                 Box(
@@ -761,13 +814,21 @@ private fun StudioPreviewPanel(
 private fun ActiveTabContent(
     selectedTab: StudioTab,
     overlaySubTab: OverlaySubTab,
+    offlineSubTab: OfflineSubTab,
     settings: com.example.data.OverlaySettings,
-    track: com.example.data.MediaTrackInfo?,
     permissions: com.example.data.PermissionStatus,
     customLyrics: List<com.example.data.LyricsEntryEntity>,
+    offlineTracks: List<com.example.data.OfflineTrackEntity>,
+    playlistSummaries: List<com.example.data.PlaylistSummary>,
+    offlineCrossRefs: List<com.example.data.OfflinePlaylistTrackCrossRef>,
+    selectedPlaylistId: String?,
+    offlinePlayback: com.example.data.OfflinePlaybackInfo,
+    isImportingOffline: Boolean,
     strings: AppStrings,
     searchQuery: String,
     onSelectOverlaySubTab: (OverlaySubTab) -> Unit,
+    onSelectOfflineSubTab: (OfflineSubTab) -> Unit,
+    onOpenPlaylist: (String?) -> Unit,
     onToggleNowPlayingOverlay: (Boolean) -> Unit,
     onUpdateSettings: ((com.example.data.OverlaySettings) -> com.example.data.OverlaySettings) -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -777,23 +838,69 @@ private fun ActiveTabContent(
     onOpenYouTubeMusic: () -> Unit,
     onResetPositions: () -> Unit,
     onDeleteCustomLyrics: (String) -> Unit,
+    onInspectAudio: suspend (Uri) -> com.example.data.ImportResult<com.example.data.AudioMetadataPreview>,
+    onReadLyricsFile: suspend (Uri) -> com.example.data.ImportResult<String>,
+    onAutoFindLyrics: suspend (String, String, Long) -> com.example.data.LyricsSearchResult?,
+    onImportTrack: (Uri, String, String, String, (Boolean, String?) -> Unit) -> Unit,
+    onPlayOfflineTrack: (List<com.example.data.OfflineTrackEntity>, Int, String?) -> Unit,
+    onPlayPlaylist: (String) -> Unit,
+    onEditOfflineTrackLyrics: (com.example.data.OfflineTrackEntity) -> Unit,
+    onUpdateOfflineTrackMeta: (String, String, String) -> Unit,
+    onDeleteOfflineTrack: (com.example.data.OfflineTrackEntity) -> Unit,
+    onToggleOfflineRepeat: () -> Unit,
+    onToggleOfflineShuffle: () -> Unit,
+    onStopOfflinePlayback: () -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onRenamePlaylist: (String, String) -> Unit,
+    onDeletePlaylist: (String) -> Unit,
+    onSetTrackInPlaylist: (String, String, Boolean) -> Unit,
+    onAddTracksToPlaylist: (String, Collection<String>) -> Unit,
 ) {
     when (selectedTab) {
         StudioTab.LYRICS -> LyricsTabScreen(
             settings = settings,
-            track = track,
             strings = strings,
             searchQuery = searchQuery,
             onUpdateSettings = onUpdateSettings,
         )
         StudioTab.OVERLAY -> OverlayTabScreen(
             settings = settings,
-            track = track,
             subTab = overlaySubTab,
             strings = strings,
             onSelectSubTab = onSelectOverlaySubTab,
             onToggleNowPlayingOverlay = onToggleNowPlayingOverlay,
             onUpdateSettings = onUpdateSettings,
+        )
+        StudioTab.OFFLINE -> OfflineTabScreen(
+            language = settings.language,
+            subTab = offlineSubTab,
+            tracks = offlineTracks,
+            playlists = playlistSummaries,
+            crossRefs = offlineCrossRefs,
+            selectedPlaylistId = selectedPlaylistId,
+            offlinePlayback = offlinePlayback,
+            isImporting = isImportingOffline,
+            searchQuery = searchQuery,
+            strings = strings,
+            onSelectSubTab = onSelectOfflineSubTab,
+            onOpenPlaylist = onOpenPlaylist,
+            onInspectAudio = onInspectAudio,
+            onReadLyricsFile = onReadLyricsFile,
+            onAutoFindLyrics = onAutoFindLyrics,
+            onImportTrack = onImportTrack,
+            onPlayTrack = onPlayOfflineTrack,
+            onPlayPlaylist = onPlayPlaylist,
+            onEditTrackLyrics = onEditOfflineTrackLyrics,
+            onUpdateTrackMeta = onUpdateOfflineTrackMeta,
+            onDeleteTrack = onDeleteOfflineTrack,
+            onToggleRepeat = onToggleOfflineRepeat,
+            onToggleShuffle = onToggleOfflineShuffle,
+            onStopOffline = onStopOfflinePlayback,
+            onCreatePlaylist = onCreatePlaylist,
+            onRenamePlaylist = onRenamePlaylist,
+            onDeletePlaylist = onDeletePlaylist,
+            onSetTrackInPlaylist = onSetTrackInPlaylist,
+            onAddTracksToPlaylist = onAddTracksToPlaylist,
         )
         StudioTab.SETTINGS -> SettingsTabScreen(
             settings = settings,

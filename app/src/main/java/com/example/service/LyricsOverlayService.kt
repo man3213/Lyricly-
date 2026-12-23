@@ -14,7 +14,6 @@ import android.graphics.PixelFormat
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -27,7 +26,6 @@ import com.example.data.AppLanguage
 import com.example.data.LyricAnimationStyle
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
-import com.example.data.AlbumArtColorExtractor
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsRepository
 import com.example.data.LyricsState
@@ -68,37 +66,8 @@ class LyricsOverlayService : Service() {
     private var latestTrack: MediaTrackInfo? = null
     private var latestLyrics: LyricsState = LyricsState()
     private var lastNotifClickThrough: Boolean? = null
-    private var lastTileLyricsEnabled: Boolean? = null
     private var spotifyFallbackRegistered = false
-    private var powerReceiverRegistered = false
-    private var isScreenInteractive = true
-    private var isOsPowerSaveMode = false
     private lateinit var lyricsRepo: LyricsRepository
-
-    private val powerStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val act = intent?.action ?: return
-            when (act) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    isScreenInteractive = false
-                    if (latestSettings.powerSaveAutoPause) {
-                        lyricsView?.trimCaches()
-                        AlbumArtColorExtractor.clearCache()
-                    }
-                    syncWindows(latestSettings, latestTrack, latestLyrics)
-                }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    isScreenInteractive = true
-                    syncWindows(latestSettings, latestTrack, latestLyrics)
-                }
-                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> {
-                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    isOsPowerSaveMode = pm?.isPowerSaveMode == true
-                    syncWindows(latestSettings, latestTrack, latestLyrics)
-                }
-            }
-        }
-    }
 
     private val spotifyFallbackReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -111,6 +80,10 @@ class LyricsOverlayService : Service() {
             // Only intervene if NotificationListener isn't actively connected
             if (PlaybackStateBus.permissions.value.isListenerConnected) return
             val parsed = MusicNotificationListenerService.parseSpotifyBroadcast(intent) ?: return
+            val offlineActive = PlaybackStateBus.isOfflineModeActive()
+            val offlinePlaying = PlaybackStateBus.offlinePlayback.value.isPlaying
+            if (offlineActive && !(parsed.isPlaying && !offlinePlaying)) return
+            if (offlineActive && parsed.isPlaying) PlaybackStateBus.clearOfflineState()
             PlaybackStateBus.updateLiveTrack(parsed)
             if (parsed.isPlaying && s.autoConnectOverlay && !s.lyricsWindowEnabled) {
                 settingsRepo.update { it.copy(lyricsWindowEnabled = true, clickThrough = true) }
@@ -141,14 +114,10 @@ class LyricsOverlayService : Service() {
             stopSelf()
             return
         }
-        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-        isScreenInteractive = pm?.isInteractive ?: true
-        isOsPowerSaveMode = pm?.isPowerSaveMode == true
         createNotificationChannel()
         startForegroundSafely()
         PlaybackStateBus.setOverlayServiceRunning(true)
         registerSpotifyFallback()
-        registerPowerReceiver()
 
         serviceScope.launch {
             combine(
@@ -165,10 +134,6 @@ class LyricsOverlayService : Service() {
                 if (lastNotifClickThrough != settings.clickThrough) {
                     lastNotifClickThrough = settings.clickThrough
                     updateNotification()
-                }
-                if (lastTileLyricsEnabled != settings.lyricsWindowEnabled) {
-                    lastTileLyricsEnabled = settings.lyricsWindowEnabled
-                    LyricsQuickSettingsTileService.requestTileSync(applicationContext)
                 }
                 if (!settings.lyricsWindowEnabled && !settings.showNowPlayingOverlay && !settings.floatingShortcutEnabled) {
                     stopSelf()
@@ -228,39 +193,15 @@ class LyricsOverlayService : Service() {
         }
     }
 
-    private fun registerPowerReceiver() {
-        if (powerReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_USER_PRESENT)
-            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-        }
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(powerStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                registerReceiver(powerStateReceiver, filter)
-            }
-            powerReceiverRegistered = true
-        }
-    }
-
     override fun onDestroy() {
         if (spotifyFallbackRegistered) {
             runCatching { unregisterReceiver(spotifyFallbackReceiver) }
             spotifyFallbackRegistered = false
         }
-        if (powerReceiverRegistered) {
-            runCatching { unregisterReceiver(powerStateReceiver) }
-            powerReceiverRegistered = false
-        }
-        AlbumArtColorExtractor.clearCache()
         removeLyricsWindow()
         removeNowPlayingWindow()
         removeShortcutWindow()
         PlaybackStateBus.setOverlayServiceRunning(false)
-        LyricsQuickSettingsTileService.requestTileSync(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -326,21 +267,8 @@ class LyricsOverlayService : Service() {
         val (screenW, screenH) = getScreenSizePx()
         val windowAlpha = computeWindowAlpha(settings)
 
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val pausedByScreenOff = settings.powerSaveAutoPause && !isScreenInteractive
-        val pausedByLandscape = settings.pauseInLandscapeGames && isLandscape && settings.clickThrough
-        val lowPowerMode = settings.powerSaveAutoPause && isOsPowerSaveMode
-
-        if (pausedByScreenOff) {
-            removeLyricsWindow()
-            removeNowPlayingWindow()
-            removeShortcutWindow()
-            return
-        }
-
         // 1. 3D / Flat-Paper Lyrics Overlay Window (live music only, or while dragging position)
         val shouldShowLyricsWindow = settings.lyricsWindowEnabled &&
-            !pausedByLandscape &&
             (track != null || !settings.clickThrough)
 
         if (shouldShowLyricsWindow) {
@@ -400,7 +328,6 @@ class LyricsOverlayService : Service() {
                 newLyrics = lyrics,
                 windowControlsAlpha = true,
                 repositionMode = !settings.clickThrough,
-                lowPowerMode = lowPowerMode,
             )
         } else {
             removeLyricsWindow()
@@ -408,7 +335,6 @@ class LyricsOverlayService : Service() {
 
         // 2. Now Playing Overlay Window (live music only, or while dragging position)
         val shouldShowNowPlaying = settings.showNowPlayingOverlay &&
-            !pausedByLandscape &&
             (track != null || !settings.clickThrough)
 
         if (shouldShowNowPlaying) {
@@ -584,12 +510,7 @@ class LyricsOverlayService : Service() {
                 runCatching { windowManager.updateViewLayout(view, lp) }
             }
         }
-        val dynamicTint = if (settings.albumArtTintEnabled) {
-            AlbumArtColorExtractor.extractTintArgb(track)
-        } else {
-            null
-        }
-        view.updateState(settings, track?.isPlaying == true, dynamicAccentArgb = dynamicTint)
+        view.updateState(settings, track?.isPlaying == true)
     }
 
     private fun buildWindowParams(

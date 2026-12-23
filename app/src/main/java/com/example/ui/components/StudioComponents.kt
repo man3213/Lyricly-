@@ -548,6 +548,7 @@ fun SourceBadgePill(source: MusicSource, strings: AppStrings) {
     val (bg, fg, label) = when (source) {
         MusicSource.SPOTIFY -> Triple(SpotifyGreen.copy(alpha = 0.16f), if (studio.isLight) Color(0xFF15803D) else SpotifyGreen, "Spotify")
         MusicSource.YOUTUBE_MUSIC -> Triple(YouTubeRed.copy(alpha = 0.16f), if (studio.isLight) Color(0xFFB91C1C) else Color(0xFFFF6B7A), "YT Music")
+        MusicSource.OFFLINE -> Triple(Color(0xFF38BDF8).copy(alpha = 0.18f), if (studio.isLight) Color(0xFF0369A1) else Color(0xFF7DD3FC), "Offline")
         MusicSource.OTHER -> Triple(studio.textPrimary.copy(alpha = 0.1f), studio.textPrimary, "Live")
         MusicSource.PREVIEW -> Triple(studio.warningBg, studio.warningText, strings.samplePreviewBadge)
     }

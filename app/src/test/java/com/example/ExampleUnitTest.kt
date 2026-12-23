@@ -125,49 +125,116 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `per-song sync offset isolates tracks and combines cleanly with global offset`() {
-        val base = com.example.data.OverlaySettings(lyricsOffsetSec = 0.1f)
-        val afterA = base.withSongOffset("artist|song a", 0.4f)
-        val afterB = afterA.withSongOffset("artist|song b", -0.2f)
-
-        assertEquals(0.4f, afterB.songOffsetSec("artist|song a"), 0.001f)
-        assertEquals(-0.2f, afterB.songOffsetSec("artist|song b"), 0.001f)
-        assertEquals(0.0f, afterB.songOffsetSec("artist|song c"), 0.001f)
-        assertEquals(0.5f, afterB.effectiveOffsetSec("artist|song a"), 0.001f)
-        assertEquals(-0.1f, afterB.effectiveOffsetSec("artist|song b"), 0.001f)
-
-        // Resetting song A removes only song A and preserves song B
-        val resetA = afterB.withSongOffset("artist|song a", 0f)
-        assertEquals(0.0f, resetA.songOffsetSec("artist|song a"), 0.001f)
-        assertEquals(-0.2f, resetA.songOffsetSec("artist|song b"), 0.001f)
+    fun `offline songKey normalization matches trimmed lowercase artist and title`() {
+        val a = com.example.data.OfflineMediaImporter.buildSongKey("  Nadin   Amizah ", "Sorai")
+        val b = com.example.data.OfflineMediaImporter.buildSongKey("nadin amizah", "  sorai  ")
+        assertEquals(a, b)
+        assertEquals("nadin amizah|sorai", a)
     }
 
     @Test
-    fun `per-song offset encoder round-trips cleanly with special characters`() {
-        val original = mapOf(
-            "dewa 19|aku milikmu" to 0.4f,
-            "k-pop group|line\tbreak\\test" to -0.6f,
+    fun `offline track detects synced lrc versus plain text versus empty`() {
+        val synced = com.example.data.OfflineTrackEntity(
+            id = "1",
+            songKey = "artist|song",
+            title = "Song",
+            artist = "Artist",
+            audioPath = "/tmp/1.mp3",
+            rawLrc = "[00:05.00]Hello world\n[00:08.50]Second line",
         )
-        val encoded = com.example.data.SettingsRepository.encodeSongOffsets(original)
-        val decoded = com.example.data.SettingsRepository.decodeSongOffsets(encoded)
-        assertEquals(original.size, decoded.size)
-        assertEquals(0.4f, decoded["dewa 19|aku milikmu"] ?: 0f, 0.001f)
-        assertEquals(-0.6f, decoded["k-pop group|line\tbreak\\test"] ?: 0f, 0.001f)
+        val plain = synced.copy(id = "2", rawLrc = "Just plain lyrics without timestamps")
+        val empty = synced.copy(id = "3", rawLrc = "   ")
+
+        assertTrue(synced.isSyncedLrc)
+        assertFalse(plain.isSyncedLrc)
+        assertFalse(empty.isSyncedLrc)
     }
 
     @Test
-    fun `album art color extractor prefers vibrant hue over black white and gray`() {
-        val black = 0xFF050505.toInt()
-        val white = 0xFFFDFDFD.toInt()
-        val gray = 0xFF707070.toInt()
-        val vibrantRed = 0xFFE53935.toInt()
-        val pixels = intArrayOf(black, black, white, white, gray, vibrantRed, vibrantRed)
+    fun `offline and online lyrics parse to identical timestamps and words`() {
+        val raw = """
+            [00:02.00]Langit malam tenang sekali
+            [00:06.40]Bintang jatuh di sisi hati
+            [00:11.00]Kita menyanyi tanpa jeda
+        """.trimIndent()
+        val durationMs = 20_000L
 
-        val picked = com.example.data.AlbumArtColorExtractor.scoreAndSelectVibrantColor(pixels)
-        assertTrue("Expected non-null vibrant color", picked != null)
-        val r = (picked!! ushr 16) and 0xFF
-        val g = (picked ushr 8) and 0xFF
-        val b = picked and 0xFF
-        assertTrue("Expected red-dominant accent, got RGB($r,$g,$b)", r > g + 40 && r > b + 40)
+        val onlineLines = LrcParser.parse(raw, durationMs)
+        val offlineLines = LrcParser.parse(raw.removePrefix("\uFEFF").replace("\r\n", "\n"), durationMs)
+
+        assertEquals(onlineLines.size, offlineLines.size)
+        for (i in onlineLines.indices) {
+            assertEquals(onlineLines[i].startMs, offlineLines[i].startMs)
+            assertEquals(onlineLines[i].text, offlineLines[i].text)
+            assertEquals(onlineLines[i].words.size, offlineLines[i].words.size)
+            for (j in onlineLines[i].words.indices) {
+                assertEquals(onlineLines[i].words[j].startMs, offlineLines[i].words[j].startMs)
+                assertEquals(onlineLines[i].words[j].endMs, offlineLines[i].words[j].endMs)
+            }
+        }
+    }
+
+    @Test
+    fun `track normalizer splits artist and title from filename when artist is offline`() {
+        val (artist, title) = com.example.data.TrackNormalizer.extractArtistAndTitle(
+            rawTitle = "Nadin_Amizah - Sorai (Official Audio) [320kbps]",
+            rawArtist = "Offline",
+        )
+        assertEquals("Nadin Amizah", artist)
+        assertEquals("Sorai", com.example.data.TrackNormalizer.cleanTitle(title))
+        assertEquals(
+            "Sorai Nadin Amizah",
+            com.example.data.TrackNormalizer.buildCleanSearchQuery(
+                "Nadin Amizah - Sorai (Lirik Video) (Sub Indo)",
+                "Offline",
+            ),
+        )
+    }
+
+    @Test
+    fun `scoring strongly prefers exact duration and studio version over slowed or remix`() {
+        val studioScore = com.example.data.TrackNormalizer.scoreCandidate(
+            queryTitle = "Sorai",
+            queryArtist = "Nadin Amizah",
+            queryDurationMs = 278_000L,
+            candTitle = "Sorai",
+            candArtist = "Nadin Amizah",
+            candDurationMs = 279_000L,
+            isSynced = true,
+            rawQueryTitle = "Sorai",
+        )
+        val slowedScore = com.example.data.TrackNormalizer.scoreCandidate(
+            queryTitle = "Sorai",
+            queryArtist = "Nadin Amizah",
+            queryDurationMs = 278_000L,
+            candTitle = "Sorai (Slowed + Reverb)",
+            candArtist = "Nadin Amizah",
+            candDurationMs = 315_000L,
+            isSynced = true,
+            rawQueryTitle = "Sorai",
+        )
+        val pct = com.example.data.TrackNormalizer.toMatchPercent(
+            queryTitle = "Sorai",
+            queryArtist = "Nadin Amizah",
+            queryDurationMs = 278_000L,
+            candTitle = "Sorai",
+            candArtist = "Nadin Amizah",
+            candDurationMs = 279_000L,
+            rawQueryTitle = "Sorai",
+        )
+        assertTrue("Studio ($studioScore) should beat slowed ($slowedScore)", studioScore > slowedScore + 40f)
+        assertTrue("Expected high match confidence >= 95%, got $pct%", pct >= 95)
+    }
+
+    @Test
+    fun `usable lyric filter rejects credit stubs and accepts real lrc`() {
+        val stub = "[00:00.00] 作曲 : Someone\n[00:01.00] 作词 : Someone"
+        val real = """
+            [00:05.00]Langit malam tenang
+            [00:09.00]Bintang jatuh di sini
+            [00:13.00]Kita bernyanyi bersama
+        """.trimIndent()
+        assertFalse(com.example.data.TrackNormalizer.isUsableLyric(stub))
+        assertTrue(com.example.data.TrackNormalizer.isUsableLyric(real))
     }
 }

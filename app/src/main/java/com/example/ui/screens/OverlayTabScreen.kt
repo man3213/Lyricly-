@@ -38,13 +38,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.remember
 import com.example.data.AccentPreset
-import com.example.data.AlbumArtColorExtractor
 import com.example.data.AppBackgroundPreset
 import com.example.data.AppLanguage
 import com.example.data.LyricFontStyle
-import com.example.data.MediaTrackInfo
 import com.example.data.NowPlayingLayout
 import com.example.data.OverlaySettings
 import com.example.ui.AppStrings
@@ -60,7 +57,6 @@ import kotlin.math.roundToInt
 @Composable
 fun OverlayTabScreen(
     settings: OverlaySettings,
-    track: MediaTrackInfo?,
     subTab: OverlaySubTab,
     strings: AppStrings,
     onSelectSubTab: (OverlaySubTab) -> Unit,
@@ -306,35 +302,7 @@ fun OverlayTabScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-                val previewTintArgb = remember(track?.songKey, track?.albumArt) {
-                    AlbumArtColorExtractor.extractTintArgb(track)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (previewTintArgb != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(Color(previewTintArgb))
-                                .border(1.5.dp, studio.textPrimary, CircleShape),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    StudioSwitchRow(
-                        label = strings.albumArtTintLabel,
-                        subtitle = strings.albumArtTintDesc,
-                        checked = settings.albumArtTintEnabled,
-                        onCheckedChange = { v -> onUpdateSettings { it.copy(albumArtTintEnabled = v) } },
-                        testTag = "album_art_tint_switch",
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 StudioDropdown(
                     label = strings.lyricFontStyle,
                     selectedText = if (isId) settings.fontStyle.labelId else settings.fontStyle.labelEn,

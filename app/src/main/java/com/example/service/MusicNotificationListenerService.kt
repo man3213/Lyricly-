@@ -106,7 +106,12 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             ) {
                 val parsed = parseSpotifyBroadcast(intent)
                 if (parsed != null) {
-                    applyBroadcastTrack(parsed)
+                    val offlineActive = PlaybackStateBus.isOfflineModeActive()
+                    val offlinePlaying = PlaybackStateBus.offlinePlayback.value.isPlaying
+                    if (!offlineActive || (parsed.isPlaying && !offlinePlaying)) {
+                        if (offlineActive && parsed.isPlaying) PlaybackStateBus.clearOfflineState()
+                        applyBroadcastTrack(parsed)
+                    }
                 }
                 refreshActiveSessions()
             }
@@ -456,9 +461,24 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         )
 
         val best = candidates.firstOrNull()
+        val offlineActive = PlaybackStateBus.isOfflineModeActive()
+        val offlinePlaying = PlaybackStateBus.offlinePlayback.value.isPlaying
+
         if (best != null) {
+            val bestIsPlaying = best.playbackState?.state == PlaybackState.STATE_PLAYING
+            if (offlineActive && (!bestIsPlaying || offlinePlaying)) {
+                // Keep offline session undisturbed unless user explicitly starts playing an online app
+                return
+            }
+            if (offlineActive && bestIsPlaying && !offlinePlaying) {
+                PlaybackStateBus.clearOfflineState()
+            }
             activeController = best
             pushControllerState(best)
+            return
+        }
+
+        if (offlineActive) {
             return
         }
 

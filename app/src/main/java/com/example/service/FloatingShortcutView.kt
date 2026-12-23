@@ -260,19 +260,16 @@ class FloatingShortcutView(
         handleView.invalidate()
     }
 
-    private var activeAccentArgb: Int = settings.accentPreset.argb
-
-    fun updateState(newSettings: OverlaySettings, playing: Boolean, dynamicAccentArgb: Int? = null) {
+    fun updateState(newSettings: OverlaySettings, playing: Boolean) {
         val edgeChanged = settings.shortcutEdgeLeft != newSettings.shortcutEdgeLeft
         settings = newSettings
         isPlaying = playing
-        activeAccentArgb = dynamicAccentArgb ?: newSettings.accentPreset.argb
         if (edgeChanged) {
             rebuildChildOrder(dockLeft = newSettings.shortcutEdgeLeft)
         }
         refreshButtonVisuals()
         handleView.updateColors(
-            accentArgb = activeAccentArgb,
+            accentArgb = newSettings.accentPreset.argb,
             lyricsActive = newSettings.lyricsWindowEnabled,
             locked = newSettings.clickThrough,
             dockLeft = newSettings.shortcutEdgeLeft,
@@ -287,7 +284,7 @@ class FloatingShortcutView(
     }
 
     private fun refreshButtonVisuals() {
-        val accent = activeAccentArgb
+        val accent = settings.accentPreset.argb
         tintToggleButton(btnLyrics, settings.lyricsWindowEnabled, accent)
         tintToggleButton(btnLock, settings.clickThrough, Color.parseColor("#22C55E"))
         tintToggleButton(btnAnimStyle, true, accent)

@@ -111,6 +111,7 @@ fun NowPlayingPreview(
         !settings.showSourceBadge -> studio.accent
         track.source == MusicSource.SPOTIFY -> SpotifyGreen
         track.source == MusicSource.YOUTUBE_MUSIC -> YouTubeRed
+        track.source == MusicSource.OFFLINE -> Color(0xFF38BDF8)
         else -> studio.accent
     }
 

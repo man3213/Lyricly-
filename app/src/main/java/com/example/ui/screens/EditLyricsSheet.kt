@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
@@ -46,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,16 +61,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.ImportResult
 import com.example.data.LrcParser
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsSearchResult
 import com.example.data.LyricsState
 import com.example.data.MediaTrackInfo
+import com.example.data.TrackNormalizer
 import com.example.ui.AppStrings
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.LocalStudioColors
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditLyricsSheet(
     track: MediaTrackInfo?,
@@ -77,17 +87,34 @@ fun EditLyricsSheet(
     onFetchOnline: () -> Unit,
     onSearchOnline: (String) -> Unit,
     onApplySearchResult: (LyricsSearchResult) -> Unit,
+    onReadLyricsFile: (suspend (Uri) -> ImportResult<String>)? = null,
     onReset: () -> Unit,
 ) {
     val studio = LocalStudioColors.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var editorText by remember(lyricsState.songKey, lyricsState.rawLrc) {
         mutableStateOf(lyricsState.rawLrc)
     }
     var searchQuery by remember(track?.songKey) {
-        mutableStateOf(if (track != null) "${track.title} ${track.artist}".trim() else "")
+        mutableStateOf(
+            if (track != null) TrackNormalizer.buildCleanSearchQuery(track.title, track.artist) else ""
+        )
     }
     var hasSearched by remember { mutableStateOf(false) }
+
+    val lrcPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val reader = onReadLyricsFile ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = reader(uri)
+            if (res is ImportResult.Success) {
+                editorText = res.data
+            }
+        }
+    }
 
     LaunchedEffect(lyricsState.rawLrc) {
         if (lyricsState.status == LyricsLoadStatus.SYNCED_ONLINE || lyricsState.status == LyricsLoadStatus.PLAIN_ONLINE) {
@@ -226,11 +253,19 @@ fun EditLyricsSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    val durLabel = if (item.durationMs > 0L) " • ${LrcParser.formatClock(item.durationMs)}" else ""
+                                    val durLabel = if (item.durationMs > 0L) {
+                                        val base = " • ${LrcParser.formatClock(item.durationMs)}"
+                                        val diff = item.durationDiffSec
+                                        when {
+                                            diff != null && diff <= 2 -> "$base (${strings.exactDurationLabel})"
+                                            diff != null -> "$base (±${diff}s)"
+                                            else -> base
+                                        }
+                                    } else ""
                                     Text(
                                         text = "${item.artist}$durLabel",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = studio.textSecondary,
+                                        color = if (item.durationDiffSec != null && item.durationDiffSec <= 2) studio.successText else studio.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -240,8 +275,10 @@ fun EditLyricsSheet(
                                     shape = RoundedCornerShape(6.dp),
                                     color = if (item.isSynced) studio.successBg else studio.card,
                                 ) {
+                                    val pctPart = if (item.matchPct > 0) " • ${item.matchPct}%" else ""
+                                    val badgeLabel = if (item.isSynced) "LRC$pctPart • ${item.provider}" else "${item.provider}$pctPart"
                                     Text(
-                                        text = if (item.isSynced) "LRC • ${item.provider}" else item.provider,
+                                        text = badgeLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                         color = if (item.isSynced) studio.successText else studio.textMuted,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -256,10 +293,11 @@ fun EditLyricsSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Quick utility bar
-            Row(
+            // Quick utility bar (wraps cleanly on compact screens)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 OutlinedButton(
                     onClick = {
@@ -286,7 +324,20 @@ fun EditLyricsSheet(
                 ) {
                     Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(strings.fetchOnline, style = MaterialTheme.typography.labelLarge)
+                    Text(strings.fetchOnline, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                if (onReadLyricsFile != null) {
+                    OutlinedButton(
+                        onClick = { lrcPicker.launch(arrayOf("text/*", "application/octet-stream", "*/*")) },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, studio.border),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("import_lrc_button"),
+                    ) {
+                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.offlineImportLrcShort, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
             }
 

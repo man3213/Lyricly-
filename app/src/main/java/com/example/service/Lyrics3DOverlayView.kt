@@ -14,7 +14,6 @@ import android.os.SystemClock
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.data.AlbumArtColorExtractor
 import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LrcParser
@@ -51,7 +50,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     private var previewMode: Boolean = false
     private var previewPositionMs: Long = 0L
     private var previewMessageOverride: String? = null
-    private var lowPowerMode: Boolean = false
 
     private val specialEffects = LyricsSpecialEffects(context)
     private val camera = Camera()
@@ -111,7 +109,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         previewMode: Boolean = false,
         previewPositionMs: Long = 0L,
         previewMessageOverride: String? = null,
-        lowPowerMode: Boolean = false,
     ) {
         val animChanged = settings.animationStyle != newSettings.animationStyle
         settings = newSettings
@@ -122,7 +119,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         this.previewMode = previewMode
         this.previewPositionMs = previewPositionMs
         this.previewMessageOverride = previewMessageOverride
-        this.lowPowerMode = lowPowerMode
 
         if (animChanged) {
             val needsFiberBmp = newSettings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW ||
@@ -197,11 +193,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         } else {
             (settings.overlayOpacity * 255f).toInt().coerceIn(40, 255)
         }
-        val accentColor = if (settings.albumArtTintEnabled) {
-            AlbumArtColorExtractor.extractTintArgb(currentLive) ?: settings.accentPreset.argb
-        } else {
-            settings.accentPreset.argb
-        }
+        val accentColor = settings.accentPreset.argb
 
         if (!isLive || lines.isEmpty()) {
             resetTransitions()
@@ -225,7 +217,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             .takeIf { currentLive.positionUpdateElapsedMs > 0L || !previewMode }
             ?: previewPositionMs
 
-        val effectivePosMs = (rawPosMs + (settings.effectiveOffsetSec(currentLive.songKey) * 1000f).toLong()).coerceAtLeast(0L)
+        val effectivePosMs = (rawPosMs + (settings.lyricsOffsetSec * 1000f).toLong()).coerceAtLeast(0L)
         // Compute/reuse robust median vocal tempo for this song (handles ultra-slow ballads -> fast rap)
         if (cachedTempoSongKey != currentLive.songKey || cachedTempoLineCount != lines.size) {
             cachedTempoSongKey = currentLive.songKey
@@ -1249,7 +1241,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         // When paused with no active animation, drop to a gentle 350ms check to leave full CPU/GPU to games.
         val targetInterval = when {
             !isPlaying && !repositionMode -> 350L
-            lowPowerMode -> 50L
             settings.tornNotes60Fps -> 16L
             else -> 33L
         }
@@ -1257,7 +1248,6 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val delayMs = (targetInterval - elapsed).coerceAtLeast(
             when {
                 !isPlaying && !repositionMode -> 240L
-                lowPowerMode -> 42L
                 settings.tornNotes60Fps -> 14L
                 else -> 28L
             },

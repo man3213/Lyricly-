@@ -37,15 +37,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import com.example.data.AppLanguage
 import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LyricAnimationStyle
 import com.example.data.LyricTextAlign
-import com.example.data.MediaTrackInfo
 import com.example.data.OverlaySettings
 import com.example.ui.AppStrings
 import com.example.ui.components.SectionHeader
@@ -59,7 +55,6 @@ import kotlin.math.roundToInt
 @Composable
 fun LyricsTabScreen(
     settings: OverlaySettings,
-    track: MediaTrackInfo?,
     strings: AppStrings,
     searchQuery: String,
     onUpdateSettings: ((OverlaySettings) -> OverlaySettings) -> Unit,
@@ -493,109 +488,6 @@ fun LyricsTabScreen(
 
                 Spacer(Modifier.height(6.dp))
                 HorizontalDivider(color = studio.borderSubtle)
-                Spacer(Modifier.height(10.dp))
-
-                // Per-Song Sync Offset (-0.2s / Reset / +0.2s)
-                val activeSongKey = track?.songKey?.takeIf { it.isNotBlank() }
-                val songOffset = settings.songOffsetSec(activeSongKey)
-                val totalOffset = settings.effectiveOffsetSec(activeSongKey)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = studio.inputBg,
-                    border = BorderStroke(1.dp, studio.borderSubtle),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.perSongOffsetTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = studio.textPrimary,
-                                )
-                                Text(
-                                    text = if (track != null) {
-                                        if (track.artist.isNotBlank()) "${track.title} • ${track.artist}" else track.title
-                                    } else {
-                                        strings.perSongOffsetEmptyHint
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = studio.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = String.format(java.util.Locale.US, "%+.1f %s", songOffset, strings.perSongOffsetUnit),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (kotlin.math.abs(songOffset) >= 0.01f) studio.accentBright else studio.textSecondary,
-                            )
-                        }
-                        if (kotlin.math.abs(settings.lyricsOffsetSec) >= 0.01f && activeSongKey != null) {
-                            Text(
-                                text = "${strings.perSongOffsetGlobalNote}: ${String.format(java.util.Locale.US, "%+.2f %s", totalOffset, strings.perSongOffsetUnit)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = studio.textMuted,
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    activeSongKey?.let { key ->
-                                        onUpdateSettings { it.withSongOffset(key, it.songOffsetSec(key) - 0.2f) }
-                                    }
-                                },
-                                enabled = activeSongKey != null,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, studio.border),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1f).testTag("song_offset_minus_button"),
-                            ) {
-                                Text("-0.2s", color = if (activeSongKey != null) studio.textPrimary else studio.textMuted)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    activeSongKey?.let { key ->
-                                        onUpdateSettings { it.withSongOffset(key, 0f) }
-                                    }
-                                },
-                                enabled = activeSongKey != null && kotlin.math.abs(songOffset) >= 0.01f,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, studio.borderSubtle),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1f).testTag("song_offset_reset_button"),
-                            ) {
-                                Text(strings.resetShort, color = if (activeSongKey != null && kotlin.math.abs(songOffset) >= 0.01f) studio.accentBright else studio.textMuted)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    activeSongKey?.let { key ->
-                                        onUpdateSettings { it.withSongOffset(key, it.songOffsetSec(key) + 0.2f) }
-                                    }
-                                },
-                                enabled = activeSongKey != null,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, studio.accent.copy(alpha = 0.7f)),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                                modifier = Modifier.weight(1f).testTag("song_offset_plus_button"),
-                            ) {
-                                Text("+0.2s", color = if (activeSongKey != null) studio.accentBright else studio.textMuted)
-                            }
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(10.dp))
 
                 StudioSliderControl(

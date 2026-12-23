@@ -13,7 +13,6 @@ import android.os.SystemClock
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
-import com.example.data.AlbumArtColorExtractor
 import com.example.data.LrcParser
 import com.example.data.MediaTrackInfo
 import com.example.data.MusicSource
@@ -91,11 +90,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         val progress = (posMs.toFloat() / safeDur).coerceIn(0f, 1f)
 
         val alpha = (settings.overlayOpacity * 255f).toInt().coerceIn(50, 255)
-        val accent = if (settings.albumArtTintEnabled) {
-            AlbumArtColorExtractor.extractTintArgb(track) ?: settings.accentPreset.argb
-        } else {
-            settings.accentPreset.argb
-        }
+        val accent = settings.accentPreset.argb
         val radius = settings.cornerRadiusDp * density
         val art = track.albumArt?.takeIf { !it.isRecycled } ?: getDefaultArt()
 
@@ -156,6 +151,7 @@ class NowPlayingOverlayView(context: Context) : View(context) {
         barPaint.color = when (track.source) {
             MusicSource.SPOTIFY -> if (settings.showSourceBadge) Color.parseColor("#1ED760") else accent
             MusicSource.YOUTUBE_MUSIC -> if (settings.showSourceBadge) Color.parseColor("#FF0033") else accent
+            MusicSource.OFFLINE -> if (settings.showSourceBadge) Color.parseColor("#38BDF8") else accent
             else -> accent
         }
         barPaint.alpha = (alpha * pulse).toInt()

@@ -34,8 +34,14 @@ object PlaybackStateBus {
     private val _isOverlayServiceRunning = MutableStateFlow(false)
     val isOverlayServiceRunning: StateFlow<Boolean> = _isOverlayServiceRunning.asStateFlow()
 
+    private val _offlinePlayback = MutableStateFlow(OfflinePlaybackInfo())
+    val offlinePlayback: StateFlow<OfflinePlaybackInfo> = _offlinePlayback.asStateFlow()
+
     @Volatile
     private var transportController: TransportController? = null
+
+    @Volatile
+    private var offlineController: TransportController? = null
 
     @Volatile
     private var listenerConnected: Boolean = false
@@ -46,6 +52,10 @@ object PlaybackStateBus {
 
     fun updateLyricsState(state: LyricsState) {
         _lyricsState.value = state
+    }
+
+    fun updateOfflinePlayback(info: OfflinePlaybackInfo) {
+        _offlinePlayback.value = info
     }
 
     fun setOverlayServiceRunning(running: Boolean) {
@@ -61,8 +71,26 @@ object PlaybackStateBus {
         transportController = controller
     }
 
+    fun registerOfflineController(controller: TransportController?) {
+        offlineController = controller
+    }
+
+    fun isOfflineModeActive(): Boolean = _offlinePlayback.value.activeTrackId != null
+
+    fun clearOfflineState() {
+        _offlinePlayback.value = OfflinePlaybackInfo(
+            activeTrackId = null,
+            activePlaylistId = null,
+            isPlaying = false,
+            repeatMode = _offlinePlayback.value.repeatMode,
+            shuffleEnabled = _offlinePlayback.value.shuffleEnabled,
+        )
+    }
+
     fun requestSessionRefresh() {
-        transportController?.refreshActiveSession()
+        if (!isOfflineModeActive()) {
+            transportController?.refreshActiveSession()
+        }
     }
 
     fun forceRebindListener(context: Context) {
@@ -73,8 +101,15 @@ object PlaybackStateBus {
         requestSessionRefresh()
     }
 
+    fun pauseOnlineIfPlaying() {
+        val live = _liveTrack.value
+        if (live != null && live.source != MusicSource.OFFLINE && live.isPlaying) {
+            transportController?.togglePlayPause()
+        }
+    }
+
     fun togglePlayPause(): Boolean {
-        val controller = transportController
+        val controller = if (isOfflineModeActive()) offlineController else transportController
         if (controller != null && _liveTrack.value != null) {
             controller.togglePlayPause()
             return true
@@ -83,7 +118,7 @@ object PlaybackStateBus {
     }
 
     fun skipNext(): Boolean {
-        val controller = transportController
+        val controller = if (isOfflineModeActive()) offlineController else transportController
         if (controller != null && _liveTrack.value != null) {
             controller.skipNext()
             return true
@@ -92,7 +127,7 @@ object PlaybackStateBus {
     }
 
     fun skipPrevious(): Boolean {
-        val controller = transportController
+        val controller = if (isOfflineModeActive()) offlineController else transportController
         if (controller != null && _liveTrack.value != null) {
             controller.skipPrevious()
             return true
@@ -101,7 +136,7 @@ object PlaybackStateBus {
     }
 
     fun seekTo(positionMs: Long): Boolean {
-        val controller = transportController
+        val controller = if (isOfflineModeActive()) offlineController else transportController
         if (controller != null && _liveTrack.value != null) {
             controller.seekTo(positionMs)
             return true
