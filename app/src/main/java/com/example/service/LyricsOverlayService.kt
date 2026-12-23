@@ -20,6 +20,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.AppLanguage
@@ -184,11 +185,12 @@ class LyricsOverlayService : Service() {
             addAction("com.spotify.music.playbackstatechanged")
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(spotifyFallbackReceiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(spotifyFallbackReceiver, filter)
-            }
+            ContextCompat.registerReceiver(
+                this,
+                spotifyFallbackReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
             spotifyFallbackRegistered = true
         }
     }

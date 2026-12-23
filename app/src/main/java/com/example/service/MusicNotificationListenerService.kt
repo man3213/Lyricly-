@@ -21,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.content.ContextCompat
 import com.example.data.LyricsLoadStatus
 import com.example.data.LyricsRepository
 import com.example.data.LyricsState
@@ -167,11 +168,12 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             addAction("com.spotify.music.queuechanged")
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(spotifyBroadcastReceiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(spotifyBroadcastReceiver, filter)
-            }
+            ContextCompat.registerReceiver(
+                this,
+                spotifyBroadcastReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
             spotifyReceiverRegistered = true
         }
     }
