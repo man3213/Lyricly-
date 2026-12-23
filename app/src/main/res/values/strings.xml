@@ -8,4 +8,5 @@
     <string name="overlay_action_stop">Hide</string>
     <string name="overlay_action_move">Move</string>
     <string name="overlay_action_lock">Lock Touch</string>
+    <string name="qs_tile_label">Lyricly</string>
 </resources>

@@ -37,6 +37,9 @@ object PlaybackStateBus {
     @Volatile
     private var transportController: TransportController? = null
 
+    @Volatile
+    private var listenerConnected: Boolean = false
+
     fun updateLiveTrack(track: MediaTrackInfo?) {
         _liveTrack.value = track
     }
@@ -49,12 +52,25 @@ object PlaybackStateBus {
         _isOverlayServiceRunning.value = running
     }
 
+    fun setListenerConnected(connected: Boolean) {
+        listenerConnected = connected
+        _permissions.value = _permissions.value.copy(isListenerConnected = connected)
+    }
+
     fun registerTransportController(controller: TransportController?) {
         transportController = controller
     }
 
     fun requestSessionRefresh() {
         transportController?.refreshActiveSession()
+    }
+
+    fun forceRebindListener(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val component = ComponentName(context, MusicNotificationListenerService::class.java)
+            runCatching { NotificationListenerService.requestRebind(component) }
+        }
+        requestSessionRefresh()
     }
 
     fun togglePlayPause(): Boolean {
@@ -120,8 +136,11 @@ object PlaybackStateBus {
             hasOverlayPermission = overlayGranted,
             hasNotificationListenerPermission = listenerGranted,
             hasPostNotificationPermission = postNotifGranted,
+            isListenerConnected = listenerGranted && listenerConnected,
         )
-        if (listenerGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        // Only requestRebind when granted but NOT actively bound — calling it repeatedly on
+        // an already-bound listener can bounce/disconnect MediaSession callbacks on some OEM skins.
+        if (listenerGranted && !listenerConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             runCatching { NotificationListenerService.requestRebind(listenerComponent) }
         }
     }

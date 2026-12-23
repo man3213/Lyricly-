@@ -14,6 +14,7 @@ import com.example.data.PermissionStatus
 import com.example.data.PlaybackStateBus
 import com.example.data.SettingsRepository
 import com.example.service.LyricsOverlayService
+import com.example.service.LyricsQuickSettingsTileService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -126,6 +127,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         updateSettings { it.copy(lyricsWindowEnabled = enabled, clickThrough = true) }
+        LyricsQuickSettingsTileService.requestTileSync(appContext)
         return true
     }
 

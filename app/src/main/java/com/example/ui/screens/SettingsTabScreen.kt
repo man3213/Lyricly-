@@ -29,8 +29,10 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.ui.platform.LocalContext
 import com.example.security.AppIntegrityGuard
@@ -60,6 +62,7 @@ import com.example.data.AppLanguage
 import com.example.data.LyricsEntryEntity
 import com.example.data.OverlaySettings
 import com.example.data.PermissionStatus
+import com.example.data.PlaybackStateBus
 import com.example.ui.AppStrings
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StudioCard
@@ -209,13 +212,52 @@ fun SettingsTabScreen(
             )
         }
 
+        val context = LocalContext.current
         SectionHeader(strings.musicSourcesTitle)
         StudioCard {
+            if (permissions.hasNotificationListenerPermission) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (permissions.isListenerConnected) studio.successBg else studio.warningBg,
+                    border = BorderStroke(1.dp, if (permissions.isListenerConnected) studio.successBorder else studio.warningBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (permissions.isListenerConnected) strings.listenerStatusConnected else strings.listenerStatusUnbound,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (permissions.isListenerConnected) studio.successText else studio.warningText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { PlaybackStateBus.forceRebindListener(context) },
+                    modifier = Modifier.fillMaxWidth().testTag("reconnect_media_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, studio.accent.copy(alpha = 0.65f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        tint = studio.accentBright,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.reconnectMediaButton, color = studio.accentBright)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             StudioSwitchRow(
                 label = strings.detectSpotify,
                 checked = settings.detectSpotify,
                 onCheckedChange = { v -> onUpdateSettings { it.copy(detectSpotify = v) } },
                 testTag = "detect_spotify_switch",
+            )
+            Text(
+                text = strings.spotifyConnectTip,
+                style = MaterialTheme.typography.labelSmall,
+                color = studio.textMuted,
+                modifier = Modifier.padding(bottom = 4.dp),
             )
             StudioSwitchRow(
                 label = strings.detectYouTubeMusic,
@@ -288,6 +330,39 @@ fun SettingsTabScreen(
                 testTag = "settings_floating_shortcut_switch",
             )
             Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = studio.inputBg,
+                border = BorderStroke(1.dp, studio.borderSubtle),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = studio.accentBright,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.qsTileTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = studio.textPrimary,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = strings.qsTileDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = studio.textMuted,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = onResetPositions,
                 modifier = Modifier.fillMaxWidth().testTag("reset_positions_button"),
@@ -303,6 +378,40 @@ fun SettingsTabScreen(
                 Spacer(Modifier.width(6.dp))
                 Text(strings.resetPositions, color = studio.textPrimary)
             }
+        }
+
+        SectionHeader(strings.powerSaveSectionTitle)
+        StudioCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BatterySaver,
+                    contentDescription = null,
+                    tint = studio.successText,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                StudioSwitchRow(
+                    label = strings.powerSaveAutoPauseLabel,
+                    subtitle = strings.powerSaveAutoPauseDesc,
+                    checked = settings.powerSaveAutoPause,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(powerSaveAutoPause = v) } },
+                    testTag = "power_save_auto_pause_switch",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(color = studio.borderSubtle)
+            Spacer(Modifier.height(6.dp))
+            StudioSwitchRow(
+                label = strings.pauseInLandscapeLabel,
+                subtitle = strings.pauseInLandscapeDesc,
+                checked = settings.pauseInLandscapeGames,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(pauseInLandscapeGames = v) } },
+                testTag = "pause_in_landscape_switch",
+            )
         }
 
         SectionHeader(strings.savedLyricsTitle)
@@ -351,7 +460,6 @@ fun SettingsTabScreen(
             }
         }
 
-        val context = LocalContext.current
         SectionHeader(strings.audioStreamSectionTitle)
         StudioCard {
             Row(

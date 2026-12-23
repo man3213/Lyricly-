@@ -67,9 +67,13 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     private var networkCallbackRegistered = false
     private var connectivityManager: ConnectivityManager? = null
 
+    private var lastRebindAttemptMs: Long = 0L
+
     private val spotifyPackages = setOf(
         "com.spotify.music",
         "com.spotify.lite",
+        "com.spotify.music.canary",
+        "com.spotify.music.debug",
         "com.spotify.tv.android",
     )
 
@@ -79,12 +83,19 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         "com.google.android.youtube.music",
     )
 
+    private fun isSpotifyPkg(pkg: String): Boolean =
+        pkg in spotifyPackages || pkg.contains("spotify", ignoreCase = true)
+
+    private fun isYtMusicPkg(pkg: String): Boolean =
+        pkg in youtubeMusicPackages || pkg.contains("youtube.music", ignoreCase = true)
+
     private val sessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             syncTrackedControllers(controllers.orEmpty())
         }
 
-    // Direct listener for Spotify's native broadcast intents (instant track/state detection)
+    // Direct listener for Spotify's native broadcast intents (instant track/state detection
+    // even on OEM skins where MediaSession lags or temporarily returns empty).
     private val spotifyBroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (!settingsRepo.settings.value.detectSpotify) return
@@ -93,6 +104,10 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
                 action == "com.spotify.music.playbackstatechanged" ||
                 action == "com.spotify.music.queuechanged"
             ) {
+                val parsed = parseSpotifyBroadcast(intent)
+                if (parsed != null) {
+                    applyBroadcastTrack(parsed)
+                }
                 refreshActiveSessions()
             }
         }
@@ -189,6 +204,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        PlaybackStateBus.setListenerConnected(true)
         PlaybackStateBus.refreshPermissions(applicationContext)
         mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
         val component = ComponentName(this, MusicNotificationListenerService::class.java)
@@ -215,6 +231,7 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     }
 
     override fun onListenerDisconnected() {
+        PlaybackStateBus.setListenerConnected(false)
         clearTrackedControllers()
         try {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsListener)
@@ -252,8 +269,8 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     private fun isPackageAllowed(pkg: String): Boolean {
         val settings = settingsRepo.settings.value
         return when {
-            pkg in spotifyPackages -> settings.detectSpotify
-            pkg in youtubeMusicPackages -> settings.detectYouTubeMusic
+            isSpotifyPkg(pkg) -> settings.detectSpotify
+            isYtMusicPkg(pkg) -> settings.detectYouTubeMusic
             else -> settings.detectOtherPlayers
         }
     }
@@ -286,6 +303,16 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     }
 
     private fun refreshActiveSessions() {
+        val perms = PlaybackStateBus.permissions.value
+        if (perms.hasNotificationListenerPermission && !perms.isListenerConnected) {
+            val now = SystemClock.elapsedRealtime()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && now - lastRebindAttemptMs > 8_000L) {
+                lastRebindAttemptMs = now
+                val cn = ComponentName(this, MusicNotificationListenerService::class.java)
+                runCatching { requestRebind(cn) }
+            }
+        }
+
         val manager = mediaSessionManager
             ?: (getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager).also {
                 mediaSessionManager = it
@@ -306,6 +333,72 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         }
 
         syncTrackedControllers(combined.values.toList())
+    }
+
+    /** Fallback 3: read song title/artist straight from Spotify notification text if token is missing. */
+    private fun findNotificationTextFallbackTrack(): MediaTrackInfo? {
+        val notifications = runCatching { activeNotifications }.getOrNull() ?: return null
+        val candidate = notifications.firstOrNull { sbn ->
+            val pkg = sbn.packageName ?: return@firstOrNull false
+            isPackageAllowed(pkg) && (isSpotifyPkg(pkg) || isYtMusicPkg(pkg)) &&
+                sbn.notification.category == Notification.CATEGORY_TRANSPORT
+        } ?: notifications.firstOrNull { sbn ->
+            val pkg = sbn.packageName ?: return@firstOrNull false
+            isPackageAllowed(pkg) && isSpotifyPkg(pkg)
+        } ?: return null
+
+        val extras = candidate.notification.extras ?: return null
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        if (title.isEmpty()) return null
+        val artist = (extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+            ?.toString()?.trim().orEmpty()
+        val pkg = candidate.packageName ?: ""
+        val source = when {
+            isSpotifyPkg(pkg) -> MusicSource.SPOTIFY
+            isYtMusicPkg(pkg) -> MusicSource.YOUTUBE_MUSIC
+            else -> MusicSource.OTHER
+        }
+        val existing = PlaybackStateBus.liveTrack.value
+        val key = "${artist.replace(Regex("\\s+"), " ").lowercase()}|${title.replace(Regex("\\s+"), " ").lowercase()}"
+        val same = existing != null && existing.songKey == key
+        return MediaTrackInfo(
+            title = title,
+            artist = artist,
+            album = existing?.takeIf { same }?.album.orEmpty(),
+            durationMs = existing?.takeIf { same }?.durationMs ?: 1_000L,
+            positionMs = if (same && existing != null) PlaybackStateBus.interpolatedPositionMs(existing) else 0L,
+            isPlaying = existing?.takeIf { same }?.isPlaying ?: true,
+            playbackSpeed = 1f,
+            positionUpdateElapsedMs = SystemClock.elapsedRealtime(),
+            source = source,
+            packageName = pkg,
+            albumArt = existing?.takeIf { same }?.albumArt,
+        )
+    }
+
+    private fun applyBroadcastTrack(track: MediaTrackInfo) {
+        val prev = PlaybackStateBus.liveTrack.value
+        val sameSong = prev != null && prev.songKey == track.songKey
+        val merged = if (sameSong && prev != null) {
+            track.copy(
+                durationMs = if (track.durationMs > 5_000L) track.durationMs else prev.durationMs,
+                albumArt = track.albumArt ?: prev.albumArt,
+                positionMs = if (track.positionMs > 0L) track.positionMs else PlaybackStateBus.interpolatedPositionMs(prev),
+            )
+        } else {
+            track
+        }
+        PlaybackStateBus.updateLiveTrack(merged)
+        val settings = settingsRepo.settings.value
+        if (merged.isPlaying && settings.autoConnectOverlay && autoConnectedSongKey != merged.songKey) {
+            autoConnectedSongKey = merged.songKey
+            if (!settings.lyricsWindowEnabled) {
+                settingsRepo.update { it.copy(lyricsWindowEnabled = true, clickThrough = true) }
+            }
+            LyricsOverlayService.sync(applicationContext, settingsRepo.settings.value)
+        }
+        fetchLyricsIfNeeded(merged, forceRetry = false)
     }
 
     private fun syncTrackedControllers(controllers: List<MediaController>) {
@@ -350,31 +443,41 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
     private fun pickBestAndPush() {
         val allowed = trackedControllers.values.toList()
-        if (allowed.isEmpty()) {
-            clearLiveState()
-            return
-        }
-
         val candidates = allowed.filter { hasUsableTitle(it.metadata) }.sortedWith(
             compareByDescending<MediaController> {
                 it.playbackState?.state == PlaybackState.STATE_PLAYING
             }.thenByDescending {
                 it.playbackState?.state == PlaybackState.STATE_BUFFERING
             }.thenByDescending {
-                it.packageName in spotifyPackages || it.packageName in youtubeMusicPackages
+                isSpotifyPkg(it.packageName) || isYtMusicPkg(it.packageName)
             }.thenByDescending {
                 it.playbackState?.lastPositionUpdateTime ?: 0L
             }
         )
 
         val best = candidates.firstOrNull()
-        if (best == null) {
-            clearLiveState()
+        if (best != null) {
+            activeController = best
+            pushControllerState(best)
             return
         }
 
-        activeController = best
-        pushControllerState(best)
+        // Fallback when MediaSession metadata is temporarily blank on Spotify / OEM skins
+        val notifTrack = findNotificationTextFallbackTrack()
+        if (notifTrack != null) {
+            activeController = allowed.firstOrNull { isSpotifyPkg(it.packageName) || isYtMusicPkg(it.packageName) }
+            applyBroadcastTrack(notifTrack)
+            return
+        }
+
+        val currentLive = PlaybackStateBus.liveTrack.value
+        val freshSpotifyBroadcast = currentLive != null &&
+            currentLive.source == MusicSource.SPOTIFY &&
+            currentLive.isPlaying &&
+            (SystemClock.elapsedRealtime() - currentLive.positionUpdateElapsedMs) < 12_000L
+        if (!freshSpotifyBroadcast) {
+            clearLiveState()
+        }
     }
 
     private fun clearLiveState() {
@@ -445,8 +548,8 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
         }
 
         val source = when {
-            ctrl.packageName in spotifyPackages -> MusicSource.SPOTIFY
-            ctrl.packageName in youtubeMusicPackages -> MusicSource.YOUTUBE_MUSIC
+            isSpotifyPkg(ctrl.packageName) -> MusicSource.SPOTIFY
+            isYtMusicPkg(ctrl.packageName) -> MusicSource.YOUTUBE_MUSIC
             else -> MusicSource.OTHER
         }
 
@@ -590,5 +693,37 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
 
     override fun seekTo(positionMs: Long) {
         activeController?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
+    companion object {
+        /** Parses Spotify's Device Broadcast Status extras into a live MediaTrackInfo. */
+        fun parseSpotifyBroadcast(intent: Intent): MediaTrackInfo? {
+            val title = intent.getStringExtra("track")?.trim().orEmpty()
+            if (title.isEmpty()) return null
+            val artist = intent.getStringExtra("artist")?.trim().orEmpty()
+            val album = intent.getStringExtra("album")?.trim().orEmpty()
+            val durationMs = when {
+                intent.hasExtra("length") -> intent.getIntExtra("length", 0).toLong()
+                else -> intent.getLongExtra("duration", 0L)
+            }.coerceAtLeast(1_000L)
+            val isPlaying = intent.getBooleanExtra("playing", true)
+            val rawPos = when {
+                intent.hasExtra("playbackPosition") -> intent.getIntExtra("playbackPosition", 0).toLong()
+                else -> intent.getLongExtra("position", 0L)
+            }.coerceAtLeast(0L)
+            return MediaTrackInfo(
+                title = title,
+                artist = artist,
+                album = album,
+                durationMs = durationMs,
+                positionMs = rawPos,
+                isPlaying = isPlaying,
+                playbackSpeed = 1f,
+                positionUpdateElapsedMs = SystemClock.elapsedRealtime(),
+                source = MusicSource.SPOTIFY,
+                packageName = "com.spotify.music",
+                albumArt = null,
+            )
+        }
     }
 }

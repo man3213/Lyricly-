@@ -113,12 +113,61 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `animation catalog keeps exactly one graffiti and one cartoon style`() {
+    fun `animation catalog keeps 1 graffiti 1 cartoon plus snow blizzard and dark moon`() {
         val names = com.example.data.LyricAnimationStyle.entries.map { it.name }.toSet()
-        assertEquals(8, names.size)
+        assertEquals(10, names.size)
         assertTrue(names.contains("GRAFFITI_SPRAY"))
         assertTrue(names.contains("COMIC_POP"))
+        assertTrue(names.contains("SNOW_BLIZZARD"))
+        assertTrue(names.contains("DARK_MOON_MONSTER"))
         assertFalse(names.contains("MARKER_TAG"))
         assertFalse(names.contains("STICKER_BOMB"))
+    }
+
+    @Test
+    fun `per-song sync offset isolates tracks and combines cleanly with global offset`() {
+        val base = com.example.data.OverlaySettings(lyricsOffsetSec = 0.1f)
+        val afterA = base.withSongOffset("artist|song a", 0.4f)
+        val afterB = afterA.withSongOffset("artist|song b", -0.2f)
+
+        assertEquals(0.4f, afterB.songOffsetSec("artist|song a"), 0.001f)
+        assertEquals(-0.2f, afterB.songOffsetSec("artist|song b"), 0.001f)
+        assertEquals(0.0f, afterB.songOffsetSec("artist|song c"), 0.001f)
+        assertEquals(0.5f, afterB.effectiveOffsetSec("artist|song a"), 0.001f)
+        assertEquals(-0.1f, afterB.effectiveOffsetSec("artist|song b"), 0.001f)
+
+        // Resetting song A removes only song A and preserves song B
+        val resetA = afterB.withSongOffset("artist|song a", 0f)
+        assertEquals(0.0f, resetA.songOffsetSec("artist|song a"), 0.001f)
+        assertEquals(-0.2f, resetA.songOffsetSec("artist|song b"), 0.001f)
+    }
+
+    @Test
+    fun `per-song offset encoder round-trips cleanly with special characters`() {
+        val original = mapOf(
+            "dewa 19|aku milikmu" to 0.4f,
+            "k-pop group|line\tbreak\\test" to -0.6f,
+        )
+        val encoded = com.example.data.SettingsRepository.encodeSongOffsets(original)
+        val decoded = com.example.data.SettingsRepository.decodeSongOffsets(encoded)
+        assertEquals(original.size, decoded.size)
+        assertEquals(0.4f, decoded["dewa 19|aku milikmu"] ?: 0f, 0.001f)
+        assertEquals(-0.6f, decoded["k-pop group|line\tbreak\\test"] ?: 0f, 0.001f)
+    }
+
+    @Test
+    fun `album art color extractor prefers vibrant hue over black white and gray`() {
+        val black = 0xFF050505.toInt()
+        val white = 0xFFFDFDFD.toInt()
+        val gray = 0xFF707070.toInt()
+        val vibrantRed = 0xFFE53935.toInt()
+        val pixels = intArrayOf(black, black, white, white, gray, vibrantRed, vibrantRed)
+
+        val picked = com.example.data.AlbumArtColorExtractor.scoreAndSelectVibrantColor(pixels)
+        assertTrue("Expected non-null vibrant color", picked != null)
+        val r = (picked!! ushr 16) and 0xFF
+        val g = (picked ushr 8) and 0xFF
+        val b = picked and 0xFF
+        assertTrue("Expected red-dominant accent, got RGB($r,$g,$b)", r > g + 40 && r > b + 40)
     }
 }

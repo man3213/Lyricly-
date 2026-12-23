@@ -27,6 +27,8 @@ import kotlin.random.Random
  * - DANCING_SCATTER (frame-clamped dancing words on B&W torn-fiber cutouts)
  * - GRAFFITI_SPRAY (animated aerosol mist + wet paint drips + street graffiti outline)
  * - COMIC_POP (animated liquid waves + drifting clouds + flapping birds + comic starburst badge)
+ * - SNOW_BLIZZARD (live wind-gust snowfall + icy cyan/aurora colorful outlined text)
+ * - DARK_MOON_MONSTER (live drifting blood moon + shadow bats/eyes + crimson/violet/gold fantasy text)
  */
 internal class LyricsSpecialEffects(private val context: Context) {
 
@@ -225,6 +227,29 @@ internal class LyricsSpecialEffects(private val context: Context) {
                 right = frameRight,
                 bottom = frameBottom,
                 accentColor = accentColor,
+                baseAlpha = baseAlpha,
+                density = density,
+                elapsedSec = elapsedSec,
+                wordEnterFrac = wordEnterFrac,
+            )
+            LyricAnimationStyle.SNOW_BLIZZARD -> drawSnowBlizzardBackdrop(
+                canvas = canvas,
+                left = frameLeft,
+                top = frameTop,
+                right = frameRight,
+                bottom = frameBottom,
+                baseAlpha = baseAlpha,
+                density = density,
+                elapsedSec = elapsedSec,
+                wordEnterFrac = wordEnterFrac,
+                wordSeed = (line.startMs.toInt() * 19) + activeWordIdx * 37,
+            )
+            LyricAnimationStyle.DARK_MOON_MONSTER -> drawDarkMoonBackdrop(
+                canvas = canvas,
+                left = frameLeft,
+                top = frameTop,
+                right = frameRight,
+                bottom = frameBottom,
                 baseAlpha = baseAlpha,
                 density = density,
                 elapsedSec = elapsedSec,
@@ -439,6 +464,8 @@ internal class LyricsSpecialEffects(private val context: Context) {
             LyricAnimationStyle.DANCING_SCATTER -> drawTornChipBody(canvas, text, bmp, textPaint, stripW, stripH, alpha, (wordIdx and 1) == 0, seed, density, paperRoughness)
             LyricAnimationStyle.GRAFFITI_SPRAY -> drawGraffitiSprayBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor, isCurrent)
             LyricAnimationStyle.COMIC_POP -> drawComicPopBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor)
+            LyricAnimationStyle.SNOW_BLIZZARD -> drawSnowBlizzardBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, isCurrent)
+            LyricAnimationStyle.DARK_MOON_MONSTER -> drawDarkMoonBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, density, isCurrent)
             else -> Unit
         }
         canvas.restore()
@@ -846,6 +873,351 @@ internal class LyricsSpecialEffects(private val context: Context) {
         backdropPath.close()
         fxPaint.color = color
         canvas.drawPath(backdropPath, fxPaint)
+    }
+
+    /**
+     * Colorful Arctic Blizzard text: ice cyan, glacier sky, aurora violet & mint frost
+     * framed by a crisp deep midnight-navy outline and icy crystalline highlight.
+     */
+    private fun drawSnowBlizzardBody(
+        canvas: Canvas,
+        text: String,
+        textPaint: Paint,
+        stripW: Float,
+        stripH: Float,
+        alpha: Int,
+        wordIdx: Int,
+        seed: Int,
+        density: Float,
+        isCurrent: Boolean,
+    ) {
+        val iceColor = when (wordIdx % 4) {
+            0 -> Color.rgb(74, 232, 255)   // Electric ice cyan
+            1 -> Color.rgb(162, 198, 255)  // Glacier sky blue
+            2 -> Color.rgb(214, 158, 255)  // Aurora lilac
+            else -> Color.rgb(112, 255, 224) // Arctic frost mint
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = -(fm.ascent + fm.descent) / 2f
+
+        // Soft glowing frost halo oval behind the word
+        fxPaint.color = Color.argb((alpha * (if (isCurrent) 0.22f else 0.12f)).toInt(), Color.red(iceColor), Color.green(iceColor), Color.blue(iceColor))
+        dstRect.set(-stripW * 0.56f, -stripH * 0.50f, stripW * 0.56f, stripH * 0.50f)
+        canvas.drawOval(dstRect, fxPaint)
+
+        // Deep midnight navy outer shadow + crisp ice outline
+        outlinePaint.textSize = textPaint.textSize
+        outlinePaint.typeface = textPaint.typeface
+        outlinePaint.textAlign = Paint.Align.CENTER
+        outlinePaint.strokeWidth = 6.2f * density
+        outlinePaint.color = Color.argb((alpha * 0.90f).toInt(), 8, 22, 46)
+        canvas.drawText(text, 2.0f * density, baseline + 2.8f * density, outlinePaint)
+
+        outlinePaint.strokeWidth = 4.8f * density
+        outlinePaint.color = Color.argb(alpha, 12, 34, 68)
+        canvas.drawText(text, 0f, baseline, outlinePaint)
+
+        // Vivid ice/aurora fill
+        textPaint.color = Color.argb(alpha, Color.red(iceColor), Color.green(iceColor), Color.blue(iceColor))
+        canvas.drawText(text, 0f, baseline, textPaint)
+
+        // Crisp crystalline frost highlight pass along upper edge
+        textPaint.color = Color.argb((alpha * 0.42f).toInt(), 218, 250, 255)
+        canvas.drawText(text, -0.5f * density, baseline - 1.1f * density, textPaint)
+
+        // Tiny drifting snow flecks clinging near active word
+        if (isCurrent) {
+            val rng = Random(seed)
+            fxPaint.color = Color.argb((alpha * 0.78f).toInt(), 210, 248, 255)
+            for (i in 0 until 5) {
+                val fx = (rng.nextFloat() - 0.5f) * stripW * 1.12f
+                val fy = (rng.nextFloat() - 0.5f) * stripH * 1.05f
+                canvas.drawCircle(fx, fy, (1.2f + rng.nextFloat() * 1.4f) * density, fxPaint)
+            }
+        }
+    }
+
+    /**
+     * Live Animated Snowfall & Blizzard backdrop: slanted wind-gust streaks,
+     * multi-layer parallax falling snowflakes, swirling icy frost mist wave,
+     * and word-synced frost crystal burst.
+     */
+    private fun drawSnowBlizzardBackdrop(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        baseAlpha: Int,
+        density: Float,
+        elapsedSec: Float,
+        wordEnterFrac: Float,
+        wordSeed: Int,
+    ) {
+        val w = (right - left).coerceAtLeast(40f * density)
+        val h = (bottom - top).coerceAtLeast(40f * density)
+        val r = 16f * density
+        dstRect.set(left, top, right, bottom)
+        canvas.save()
+        backdropPath.reset()
+        backdropPath.addRoundRect(dstRect, r, r, Path.Direction.CW)
+        canvas.clipPath(backdropPath)
+
+        // Arctic twilight sky wash
+        fxPaint.color = Color.argb((baseAlpha * 0.30f).toInt(), 10, 24, 48)
+        canvas.drawRect(dstRect, fxPaint)
+
+        // Soft drifting aurora glow ribbon across upper sky
+        for (a in 0 until 2) {
+            val ax = left + w * (0.28f + a * 0.44f) + sin(elapsedSec * (0.6f + a * 0.25f) + a) * w * 0.14f
+            val ay = top + h * (0.24f + a * 0.14f)
+            val col = if (a == 0) Color.rgb(68, 224, 255) else Color.rgb(180, 128, 255)
+            fxPaint.color = Color.argb((baseAlpha * 0.11f).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+            dstRect.set(ax - 52f * density, ay - 20f * density, ax + 52f * density, ay + 20f * density)
+            canvas.drawOval(dstRect, fxPaint)
+        }
+
+        // Fast slanted blizzard wind-gust streaks whipping diagonally
+        val gustBoost = 1f + 0.45f * sin(elapsedSec * 1.9f).coerceAtLeast(0f)
+        fiberPaint.strokeWidth = 1.4f * density
+        for (g in 0 until 6) {
+            val speed = (68f + (g % 3) * 28f) * density * gustBoost
+            val travel = (elapsedSec * speed + g * w * 0.27f) % (w + 90f * density)
+            val sx = right + 28f * density - travel
+            val sy = top + h * (0.12f + (g * 0.15f) % 0.78f)
+            val streakLen = (24f + (g % 3) * 14f) * density
+            val slantY = streakLen * 0.32f
+            val streakAlpha = (baseAlpha * (0.16f + (g % 2) * 0.10f)).toInt()
+            fiberPaint.color = Color.argb(streakAlpha, 198, 240, 255)
+            canvas.drawLine(sx, sy, sx - streakLen, sy + slantY, fiberPaint)
+        }
+
+        // Multi-layer parallax falling snowflakes drifting with diagonal blizzard wind
+        val windTiltX = -46f * density * gustBoost
+        for (f in 0 until 16) {
+            val depth = if (f < 9) 0.62f else 1.0f // far small vs near big
+            val fallSpeed = (24f + (f % 4) * 11f) * depth * density
+            val py = top - 6f * density + ((elapsedSec * fallSpeed + f * h * 0.19f) % (h + 14f * density))
+            val rawX = (f * w * 0.13f + elapsedSec * windTiltX * depth + sin(elapsedSec * 2.2f + f * 1.4f) * 8f * density)
+            val px = left + (((rawX % w) + w) % w)
+            val rad = (1.3f + (f % 3) * 0.85f) * depth * density
+            val fCol = if (f % 4 == 0) Color.rgb(168, 242, 255) else Color.rgb(236, 248, 255)
+            fxPaint.color = Color.argb((baseAlpha * (0.42f + 0.38f * depth)).toInt().coerceAtMost(245), Color.red(fCol), Color.green(fCol), Color.blue(fCol))
+            canvas.drawCircle(px, py, rad, fxPaint)
+        }
+
+        // Rolling swirling frost mist bank along the bottom
+        drawLiquidWaveLayer(
+            canvas = canvas,
+            left = left,
+            right = right,
+            bottom = bottom,
+            baseY = bottom - h * 0.16f,
+            amp = 4.5f * density,
+            freq = 1.9f,
+            phase = elapsedSec * 2.6f,
+            color = Color.argb((baseAlpha * 0.22f).toInt(), 165, 224, 255),
+        )
+
+        // Word-hit frost sparkle burst
+        val puffT = wordEnterFrac.coerceIn(0f, 1f)
+        val sparkAlpha = (1f - puffT) * 0.55f
+        if (sparkAlpha > 0.03f) {
+            val rng = Random(wordSeed)
+            val bx = left + w * (0.28f + rng.nextFloat() * 0.44f)
+            val by = top + h * (0.28f + rng.nextFloat() * 0.44f)
+            val maxR = (22f + puffT * 38f) * density
+            outlinePaint.strokeWidth = 1.6f * density
+            outlinePaint.color = Color.argb((baseAlpha * sparkAlpha).toInt(), 140, 245, 255)
+            for (i in 0 until 6) {
+                val a = (i.toFloat() / 6f) * (2f * PI.toFloat()) + puffT * 0.35f
+                val d0 = maxR * 0.4f
+                val d1 = maxR * 0.92f
+                canvas.drawLine(bx + cos(a) * d0, by + sin(a) * d0, bx + cos(a) * d1, by + sin(a) * d1, outlinePaint)
+            }
+        }
+
+        canvas.restore()
+    }
+
+    /**
+     * Dark Moon Fantasy text: blood crimson, haunted amber gold, mystic violet & spectral emerald
+     * with deep obsidian ink outline and subtle eerie rim glow.
+     */
+    private fun drawDarkMoonBody(
+        canvas: Canvas,
+        text: String,
+        textPaint: Paint,
+        stripW: Float,
+        stripH: Float,
+        alpha: Int,
+        wordIdx: Int,
+        density: Float,
+        isCurrent: Boolean,
+    ) {
+        val fantasyColor = when (wordIdx % 4) {
+            0 -> Color.rgb(255, 78, 102)   // Blood crimson ruby
+            1 -> Color.rgb(255, 192, 74)   // Haunted moon gold
+            2 -> Color.rgb(202, 118, 255)  // Mystic dark violet
+            else -> Color.rgb(92, 255, 178) // Spectral emerald
+        }
+        val fm = textPaint.fontMetrics
+        val baseline = -(fm.ascent + fm.descent) / 2f
+
+        // Subtle dark aura glow behind active word
+        if (isCurrent) {
+            fxPaint.color = Color.argb((alpha * 0.20f).toInt(), Color.red(fantasyColor), Color.green(fantasyColor), Color.blue(fantasyColor))
+            dstRect.set(-stripW * 0.58f, -stripH * 0.52f, stripW * 0.58f, stripH * 0.52f)
+            canvas.drawOval(dstRect, fxPaint)
+        }
+
+        outlinePaint.textSize = textPaint.textSize
+        outlinePaint.typeface = textPaint.typeface
+        outlinePaint.textAlign = Paint.Align.CENTER
+
+        // Heavy obsidian shadow & outline
+        outlinePaint.strokeWidth = 6.2f * density
+        outlinePaint.color = Color.argb((alpha * 0.94f).toInt(), 10, 4, 16)
+        canvas.drawText(text, 2.5f * density, baseline + 3.2f * density, outlinePaint)
+
+        outlinePaint.strokeWidth = 4.6f * density
+        outlinePaint.color = Color.argb(alpha, 18, 6, 26)
+        canvas.drawText(text, 0f, baseline, outlinePaint)
+
+        // Vivid fantasy fill
+        textPaint.color = Color.argb(alpha, Color.red(fantasyColor), Color.green(fantasyColor), Color.blue(fantasyColor))
+        canvas.drawText(text, 0f, baseline, textPaint)
+
+        // Subtle ember/moonlight edge sheen
+        textPaint.color = Color.argb((alpha * 0.28f).toInt(), 255, 224, 196)
+        canvas.drawText(text, -0.5f * density, baseline - 1.0f * density, textPaint)
+    }
+
+    /**
+     * Live Animated Dark Fantasy Moon & Monsters backdrop: drifting glowing blood moon
+     * with layered halo & craters, storm clouds gliding across it, flapping shadow
+     * bat/dragon silhouettes, blinking glowing monster eyes, and swirling shadow mist.
+     */
+    private fun drawDarkMoonBackdrop(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        baseAlpha: Int,
+        density: Float,
+        elapsedSec: Float,
+        wordEnterFrac: Float,
+    ) {
+        val w = (right - left).coerceAtLeast(40f * density)
+        val h = (bottom - top).coerceAtLeast(40f * density)
+        val r = 16f * density
+        dstRect.set(left, top, right, bottom)
+        canvas.save()
+        backdropPath.reset()
+        backdropPath.addRoundRect(dstRect, r, r, Path.Direction.CW)
+        canvas.clipPath(backdropPath)
+
+        // Deep crimson-indigo midnight veil
+        fxPaint.color = Color.argb((baseAlpha * 0.40f).toInt(), 18, 8, 28)
+        canvas.drawRect(dstRect, fxPaint)
+
+        // Live drifting glowing Blood / Full Moon gliding gently across the sky
+        val moonPulse = 1f + sin(elapsedSec * 1.4f) * 0.08f
+        val moonX = left + w * 0.72f + sin(elapsedSec * 0.36f) * w * 0.14f
+        val moonY = top + h * 0.32f + cos(elapsedSec * 0.28f) * h * 0.08f
+        val moonR = (17f * density).coerceAtMost(h * 0.24f)
+
+        // Layered crimson/gold halo glow
+        fxPaint.color = Color.argb((baseAlpha * 0.14f).toInt(), 255, 58, 92)
+        canvas.drawCircle(moonX, moonY, moonR * 2.25f * moonPulse, fxPaint)
+        fxPaint.color = Color.argb((baseAlpha * 0.22f).toInt(), 255, 132, 74)
+        canvas.drawCircle(moonX, moonY, moonR * 1.48f * moonPulse, fxPaint)
+        // Bright glowing moon disc
+        fxPaint.color = Color.argb((baseAlpha * 0.86f).toInt(), 255, 198, 128)
+        canvas.drawCircle(moonX, moonY, moonR, fxPaint)
+        // Subtle moon craters
+        fxPaint.color = Color.argb((baseAlpha * 0.24f).toInt(), 145, 58, 56)
+        canvas.drawCircle(moonX - moonR * 0.28f, moonY - moonR * 0.18f, moonR * 0.24f, fxPaint)
+        canvas.drawCircle(moonX + moonR * 0.30f, moonY + moonR * 0.22f, moonR * 0.18f, fxPaint)
+
+        // Eerie dark storm clouds drifting across the moon face
+        for (c in 0 until 2) {
+            val speed = if (c == 0) 11f else 7.5f
+            val cx = left - 36f * density + ((elapsedSec * speed * density + c * w * 0.6f) % (w + 72f * density))
+            val cy = top + h * (if (c == 0) 0.30f else 0.44f)
+            fxPaint.color = Color.argb((baseAlpha * 0.38f).toInt(), 18, 10, 28)
+            canvas.drawCircle(cx, cy, 13f * density, fxPaint)
+            canvas.drawCircle(cx + 15f * density, cy - 3f * density, 15f * density, fxPaint)
+            canvas.drawCircle(cx + 31f * density, cy + 1f * density, 11f * density, fxPaint)
+        }
+
+        // Swooping fantasy shadow bat / dragon silhouettes flapping across the moon
+        outlinePaint.strokeWidth = 2.1f * density
+        outlinePaint.color = Color.argb((baseAlpha * 0.82f).toInt(), 10, 4, 14)
+        for (b in 0 until 3) {
+            val speed = (26f + b * 9f) * density
+            val bx = right + 18f * density - (((elapsedSec * speed) + b * w * 0.39f) % (w + 42f * density))
+            val by = top + h * (0.20f + b * 0.16f) + sin(elapsedSec * 2.5f + b * 1.6f) * 5.5f * density
+            val span = (9.5f - b * 1.6f) * density
+            val flap = sin(elapsedSec * (8.5f + b * 1.1f) + b * 1.2f) * (4.8f * density)
+            birdPath.reset()
+            birdPath.moveTo(bx - span, by - flap)
+            birdPath.quadTo(bx - span * 0.50f, by - flap * 0.7f - 3.6f * density, bx, by + 1f * density)
+            birdPath.quadTo(bx + span * 0.50f, by - flap * 0.7f - 3.6f * density, bx + span, by - flap)
+            canvas.drawPath(birdPath, outlinePaint)
+            fxPaint.color = outlinePaint.color
+            canvas.drawCircle(bx, by + 1f * density, 1.8f * density, fxPaint)
+        }
+
+        // Blinking glowing fantasy monster eyes lurking in the dark bottom corners
+        for (e in 0 until 2) {
+            val blinkPhase = sin(elapsedSec * (1.25f + e * 0.45f) + e * 2.4f)
+            if (blinkPhase > 0.15f) {
+                val eyeAlpha = (baseAlpha * ((blinkPhase - 0.15f) / 0.85f).coerceIn(0f, 1f) * 0.78f).toInt()
+                val ex = if (e == 0) left + w * 0.14f else left + w * 0.86f
+                val ey = bottom - h * (if (e == 0) 0.24f else 0.18f)
+                val eyeCol = if (e == 0) Color.rgb(255, 68, 92) else Color.rgb(186, 98, 255)
+                fxPaint.color = Color.argb(eyeAlpha, Color.red(eyeCol), Color.green(eyeCol), Color.blue(eyeCol))
+                dstRect.set(ex - 5.2f * density, ey - 1.8f * density, ex - 1.1f * density, ey + 1.8f * density)
+                canvas.drawOval(dstRect, fxPaint)
+                dstRect.set(ex + 1.1f * density, ey - 1.8f * density, ex + 5.2f * density, ey + 1.8f * density)
+                canvas.drawOval(dstRect, fxPaint)
+            }
+        }
+
+        // Swirling dark shadow mist tendrils rolling along bottom edge
+        drawLiquidWaveLayer(
+            canvas = canvas,
+            left = left,
+            right = right,
+            bottom = bottom,
+            baseY = bottom - h * 0.20f,
+            amp = 5.6f * density,
+            freq = 2.0f,
+            phase = elapsedSec * 1.4f,
+            color = Color.argb((baseAlpha * 0.34f).toInt(), 88, 24, 128),
+        )
+        drawLiquidWaveLayer(
+            canvas = canvas,
+            left = left,
+            right = right,
+            bottom = bottom,
+            baseY = bottom - h * 0.12f,
+            amp = 4.4f * density,
+            freq = 2.6f,
+            phase = -elapsedSec * 1.9f + 0.9f,
+            color = Color.argb((baseAlpha * 0.42f).toInt(), 18, 6, 26),
+        )
+
+        // Subtle crimson shock ring on each new word pop
+        val popFrac = (1f - wordEnterFrac.coerceIn(0f, 1f))
+        if (popFrac > 0.1f) {
+            fxPaint.color = Color.argb((baseAlpha * popFrac * 0.14f).toInt(), 255, 58, 92)
+            canvas.drawCircle(moonX, moonY, moonR * (1.2f + (1f - popFrac) * 1.1f), fxPaint)
+        }
+
+        canvas.restore()
     }
 
     private fun pickPopColor(index: Int, accentColor: Int): Int = when (index % 5) {

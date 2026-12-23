@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.data.AlbumArtColorExtractor
 import com.example.data.AppLanguage
 import com.example.data.LyricAnimationStyle
 import com.example.data.NowPlayingLayout
@@ -182,11 +183,20 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
         }
     }
 
+    val dynamicTintArgb = remember(settings.albumArtTintEnabled, track?.songKey, track?.albumArt) {
+        if (settings.albumArtTintEnabled) AlbumArtColorExtractor.extractTintArgb(track) else null
+    }
+    val resolvedAccentColor = dynamicTintArgb?.let { Color(it) } ?: settings.accentPreset.color
+    val resolvedAccentBright = dynamicTintArgb?.let { Color(AlbumArtColorExtractor.deriveBrightArgb(it)) }
+        ?: settings.accentPreset.bright
+    val resolvedAccentGlow = dynamicTintArgb?.let { Color(AlbumArtColorExtractor.deriveGlowArgb(it)) }
+        ?: settings.accentPreset.glow
+
     LyriclyTheme(
         backgroundPreset = settings.backgroundPreset,
-        accentColor = settings.accentPreset.color,
-        accentBright = settings.accentPreset.bright,
-        accentGlow = settings.accentPreset.glow,
+        accentColor = resolvedAccentColor,
+        accentBright = resolvedAccentBright,
+        accentGlow = resolvedAccentGlow,
     ) {
         val studio = LocalStudioColors.current
         SideEffect {
@@ -300,6 +310,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                                 selectedTab = selectedTab,
                                 overlaySubTab = overlaySubTab,
                                 settings = settings,
+                                track = track,
                                 permissions = permissions,
                                 customLyrics = customLyrics,
                                 strings = strings,
@@ -390,6 +401,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                             selectedTab = selectedTab,
                             overlaySubTab = overlaySubTab,
                             settings = settings,
+                            track = track,
                             permissions = permissions,
                             customLyrics = customLyrics,
                             strings = strings,
@@ -750,6 +762,7 @@ private fun ActiveTabContent(
     selectedTab: StudioTab,
     overlaySubTab: OverlaySubTab,
     settings: com.example.data.OverlaySettings,
+    track: com.example.data.MediaTrackInfo?,
     permissions: com.example.data.PermissionStatus,
     customLyrics: List<com.example.data.LyricsEntryEntity>,
     strings: AppStrings,
@@ -768,12 +781,14 @@ private fun ActiveTabContent(
     when (selectedTab) {
         StudioTab.LYRICS -> LyricsTabScreen(
             settings = settings,
+            track = track,
             strings = strings,
             searchQuery = searchQuery,
             onUpdateSettings = onUpdateSettings,
         )
         StudioTab.OVERLAY -> OverlayTabScreen(
             settings = settings,
+            track = track,
             subTab = overlaySubTab,
             strings = strings,
             onSelectSubTab = onSelectOverlaySubTab,

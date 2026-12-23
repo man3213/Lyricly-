@@ -30,6 +30,8 @@ enum class LyricAnimationStyle(val labelEn: String, val labelId: String, val sup
     DANCING_SCATTER("Dancing Words", "Menari Bebas", supportsRandomPos = true),
     GRAFFITI_SPRAY("Graffiti Spray", "Grafiti Semprot", supportsRandomPos = true),
     COMIC_POP("Cartoon Pop", "Kartun Pop!", supportsRandomPos = true),
+    SNOW_BLIZZARD("Snow Blizzard", "Badai Salju", supportsRandomPos = true),
+    DARK_MOON_MONSTER("Dark Moon", "Bulan & Monster", supportsRandomPos = true),
     FLOAT_FADE("Float Fade", "Melayang Halus", supportsRandomPos = true),
     TYPEWRITER("Typewriter", "Mesin Tik", supportsRandomPos = false),
     BOUNCE_WAVE("Bounce Wave", "Gelombang Pantul", supportsRandomPos = false),
@@ -182,6 +184,7 @@ data class PermissionStatus(
     val hasOverlayPermission: Boolean = false,
     val hasNotificationListenerPermission: Boolean = false,
     val hasPostNotificationPermission: Boolean = true,
+    val isListenerConnected: Boolean = false,
 ) {
     val allCoreGranted: Boolean
         get() = hasOverlayPermission && hasNotificationListenerPermission
@@ -203,6 +206,7 @@ data class OverlaySettings(
     val singleWordOnly: Boolean = false,
     val typewriterEnabled: Boolean = false,
     val lyricsOffsetSec: Float = 0f,
+    val perSongOffsetsSec: Map<String, Float> = emptyMap(),
     // Tilt 3D & Paper Shape
     val tiltYDeg: Float = -18f,
     val tiltXDeg: Float = 0f,
@@ -219,6 +223,8 @@ data class OverlaySettings(
     val noBox: Boolean = false,
     val alwaysOnTop: Boolean = true,
     val floatingShortcutEnabled: Boolean = true,
+    val powerSaveAutoPause: Boolean = true,
+    val pauseInLandscapeGames: Boolean = false,
     val shortcutEdgeLeft: Boolean = false,
     val shortcutYFrac: Float = 0.44f,
     val overlayOpacity: Float = 0.88f,
@@ -226,6 +232,7 @@ data class OverlaySettings(
     // Branding
     val backgroundPreset: AppBackgroundPreset = AppBackgroundPreset.OCEAN_BLUE,
     val accentPreset: AccentPreset = AccentPreset.BLUE,
+    val albumArtTintEnabled: Boolean = false,
     val fontStyle: LyricFontStyle = LyricFontStyle.MARKER_NOTE,
     val fontSizeSp: Float = 22f,
     val cornerRadiusDp: Float = 16f,
@@ -293,6 +300,32 @@ data class OverlaySettings(
         overlayOpacity = 0.78f,
         clickThrough = true,
     )
+
+    fun songOffsetSec(songKey: String?): Float {
+        if (songKey.isNullOrBlank()) return 0f
+        return perSongOffsetsSec[songKey] ?: 0f
+    }
+
+    fun effectiveOffsetSec(songKey: String?): Float {
+        return (lyricsOffsetSec + songOffsetSec(songKey)).coerceIn(-10f, 10f)
+    }
+
+    fun withSongOffset(songKey: String, offsetSec: Float): OverlaySettings {
+        if (songKey.isBlank()) return this
+        val rounded = ((offsetSec.coerceIn(-5f, 5f) * 20f).let { kotlin.math.round(it) }) / 20f
+        val updated = LinkedHashMap<String, Float>(perSongOffsetsSec.size + 1)
+        for ((k, v) in perSongOffsetsSec) {
+            if (k != songKey) updated[k] = v
+        }
+        if (kotlin.math.abs(rounded) >= 0.001f) {
+            updated[songKey] = rounded
+        }
+        while (updated.size > 120) {
+            val firstKey = updated.keys.firstOrNull() ?: break
+            updated.remove(firstKey)
+        }
+        return copy(perSongOffsetsSec = updated)
+    }
 
     fun withResetNowPlaying(): OverlaySettings = copy(
         nowPlayingLayout = NowPlayingLayout.VINYL,
