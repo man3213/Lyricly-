@@ -113,38 +113,61 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `animation catalog keeps existing 10 plus 13 new clean and kinetic styles`() {
+    fun `animation catalog keeps exact 8 plus 11 new dancing variants totaling 19`() {
         val entries = com.example.data.LyricAnimationStyle.entries
         val names = entries.map { it.name }.toSet()
-        assertEquals(23, names.size)
-        // Original styles preserved
-        assertTrue(names.contains("GRAFFITI_SPRAY"))
-        assertTrue(names.contains("COMIC_POP"))
-        assertTrue(names.contains("SNOW_BLIZZARD"))
-        assertTrue(names.contains("DARK_MOON_MONSTER"))
-        assertFalse(names.contains("MARKER_TAG"))
-        assertFalse(names.contains("STICKER_BOMB"))
-        // 13 new selected styles
-        val newStyles = listOf(
-            "KARAOKE_WIPE",
-            "FROSTED_GLASS_PILL",
-            "MINIMAL_UNDERLINE",
-            "EDITORIAL_HIGHLIGHT",
-            "FOCUS_BLUR_REVEAL",
-            "RAINDROP_GLASS",
-            "CHERRY_BLOSSOM",
-            "MIRROR_REFLECTION",
-            "FLIP_CARD_3D",
-            "CINEMA_SUBTITLE",
-            "ELASTIC_SNAP",
-            "LIQUID_WAVE",
-            "SPLIT_CURTAIN",
+        assertEquals(19, names.size)
+
+        val kept = listOf(
+            "TORN_NOTES", "DANCING_SCATTER", "COMIC_POP", "SNOW_BLIZZARD",
+            "DARK_MOON_MONSTER", "TYPEWRITER", "FROSTED_GLASS_PILL", "CHERRY_BLOSSOM",
         )
-        newStyles.forEach { assertTrue("Missing style $it", names.contains(it)) }
+        kept.forEach { assertTrue("Missing kept style $it", names.contains(it)) }
+
+        val added = listOf(
+            "POLAROID_SCATTER", "MAGAZINE_CUTOUT", "NEON_STICKER_DANCE",
+            "CHALKBOARD_DANCE", "WATERCOLOR_SPLASH", "RETRO_TAPE_LABELS",
+            "PASTEL_CLOUD_CHIPS", "STARDUST_NIGHT", "ORIGAMI_FOLD",
+            "BOTANICAL_LEAF", "CYBER_GLITCH_DANCE",
+        )
+        added.forEach { assertTrue("Missing new style $it", names.contains(it)) }
+
+        val deleted = listOf(
+            "TORN_FIBER_BW", "GRAFFITI_SPRAY", "FLOAT_FADE", "BOUNCE_WAVE",
+            "KARAOKE_WIPE", "MINIMAL_UNDERLINE", "EDITORIAL_HIGHLIGHT",
+            "FOCUS_BLUR_REVEAL", "RAINDROP_GLASS", "MIRROR_REFLECTION",
+            "FLIP_CARD_3D", "CINEMA_SUBTITLE", "ELASTIC_SNAP",
+            "LIQUID_WAVE", "SPLIT_CURTAIN", "CANDY_RIBBON",
+        )
+        deleted.forEach { assertFalse("Deleted style still present: $it", names.contains(it)) }
+
         entries.forEach {
             assertTrue("Empty EN label for ${it.name}", it.labelEn.isNotBlank())
             assertTrue("Empty ID label for ${it.name}", it.labelId.isNotBlank())
         }
+    }
+
+    @Test
+    fun `lyric color modes cover 10 options and auto mood detects ID and EN lyrics`() {
+        val modes = com.example.data.LyricColorMode.entries
+        assertEquals(10, modes.size)
+        modes.forEach {
+            assertTrue("Expected swatches for ${it.name}", it.swatchesArgb.size >= 3)
+            assertTrue(it.labelId.isNotBlank())
+            assertTrue(it.labelEn.isNotBlank())
+        }
+        assertEquals(com.example.data.LyricMood.SAD, com.example.data.LyricColorPalette.detectMood("Aku sedih sendiri di bawah hujan"))
+        assertEquals(com.example.data.LyricMood.HAPPY, com.example.data.LyricColorPalette.detectMood("Let us dance and smile bright"))
+        assertEquals(com.example.data.LyricMood.LOVE, com.example.data.LyricColorPalette.detectMood("Cinta abadi di dalam hati"))
+        assertEquals(com.example.data.LyricMood.NIGHT, com.example.data.LyricColorPalette.detectMood("Beneath the moon and midnight stars"))
+        assertEquals(com.example.data.LyricMood.ENERGY, com.example.data.LyricColorPalette.detectMood("Lari cepat bangkit seperti api"))
+
+        // Verify Classic White stays pure white while Sunset Warm & Word Shift vary colors
+        val white = com.example.data.LyricColorPalette.resolve(com.example.data.LyricColorMode.CLASSIC_WHITE, "test", 0, 0xFF38BDF8.toInt())
+        assertEquals(0xFFFFFFFF.toInt(), white.activeInk)
+        val w0 = com.example.data.LyricColorPalette.resolve(com.example.data.LyricColorMode.WORD_SHIFT, "test", 0, 0xFF38BDF8.toInt())
+        val w1 = com.example.data.LyricColorPalette.resolve(com.example.data.LyricColorMode.WORD_SHIFT, "test", 1, 0xFF38BDF8.toInt())
+        assertTrue("WORD_SHIFT must alternate colors across words", w0.activeInk != w1.activeInk)
     }
 
     @Test

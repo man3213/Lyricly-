@@ -25,32 +25,44 @@ enum class AppLanguage(val code: String) {
 }
 
 enum class LyricAnimationStyle(val labelEn: String, val labelId: String, val supportsRandomPos: Boolean = false) {
+    // Kept classic & clean styles (8)
     TORN_NOTES("Torn Notes", "Kertas Sobek", supportsRandomPos = false),
-    TORN_FIBER_BW("Torn Fiber B&W", "Kertas Robek Hitam Putih", supportsRandomPos = false),
     DANCING_SCATTER("Dancing Words", "Menari Bebas", supportsRandomPos = true),
-    GRAFFITI_SPRAY("Graffiti Spray", "Grafiti Semprot", supportsRandomPos = true),
     COMIC_POP("Cartoon Pop", "Kartun Pop!", supportsRandomPos = true),
     SNOW_BLIZZARD("Snow Blizzard", "Badai Salju", supportsRandomPos = true),
     DARK_MOON_MONSTER("Dark Moon", "Bulan & Monster", supportsRandomPos = true),
-    FLOAT_FADE("Float Fade", "Melayang Halus", supportsRandomPos = true),
     TYPEWRITER("Typewriter", "Mesin Tik", supportsRandomPos = false),
-    BOUNCE_WAVE("Bounce Wave", "Gelombang Pantul", supportsRandomPos = false),
-    // Clean & Modern (5)
-    KARAOKE_WIPE("Karaoke Wipe", "Sapuan Karaoke", supportsRandomPos = false),
     FROSTED_GLASS_PILL("Frosted Glass", "Kaca Buram", supportsRandomPos = false),
-    MINIMAL_UNDERLINE("Minimal Underline", "Garis Bawah Tipis", supportsRandomPos = false),
-    EDITORIAL_HIGHLIGHT("Editorial Highlight", "Stabilo Editorial", supportsRandomPos = false),
-    FOCUS_BLUR_REVEAL("Focus Blur", "Fokus Buram Halus", supportsRandomPos = false),
-    // Atmospheric Aesthetic (2)
-    RAINDROP_GLASS("Raindrop Glass", "Tetesan Hujan", supportsRandomPos = true),
     CHERRY_BLOSSOM("Cherry Blossom", "Kelopak Sakura", supportsRandomPos = true),
-    // Unique Motion & Transitions (6)
-    MIRROR_REFLECTION("Mirror Reflection", "Pantulan Cermin", supportsRandomPos = false),
-    FLIP_CARD_3D("Flip Card 3D", "Kartu Balik 3D", supportsRandomPos = false),
-    CINEMA_SUBTITLE("Cinema Subtitle", "Subtitle Bioskop", supportsRandomPos = false),
-    ELASTIC_SNAP("Elastic Snap", "Pegas Elastis", supportsRandomPos = true),
-    LIQUID_WAVE("Liquid Wave", "Gelombang Cair", supportsRandomPos = false),
-    SPLIT_CURTAIN("Split Curtain", "Tirai Tengah", supportsRandomPos = false),
+    // 11 New Menari Bebas Variants
+    POLAROID_SCATTER("Polaroid Scatter", "Polaroid Scatter", supportsRandomPos = true),
+    MAGAZINE_CUTOUT("Magazine Cutout", "Potongan Majalah", supportsRandomPos = true),
+    NEON_STICKER_DANCE("Neon Sticker", "Stiker Neon", supportsRandomPos = true),
+    CHALKBOARD_DANCE("Chalkboard Dance", "Kapur Papan", supportsRandomPos = true),
+    WATERCOLOR_SPLASH("Watercolor Splash", "Cat Air Menari", supportsRandomPos = true),
+    RETRO_TAPE_LABELS("Retro Tape", "Label Kaset Retro", supportsRandomPos = true),
+    PASTEL_CLOUD_CHIPS("Pastel Cloud", "Awan Pastel", supportsRandomPos = true),
+    STARDUST_NIGHT("Stardust Night", "Taburan Bintang", supportsRandomPos = true),
+    ORIGAMI_FOLD("Origami Fold", "Lipatan Origami", supportsRandomPos = true),
+    BOTANICAL_LEAF("Botanical Leaf", "Daun Estetik", supportsRandomPos = true),
+    CYBER_GLITCH_DANCE("Cyber Glitch", "Glitch Cyber", supportsRandomPos = true),
+}
+
+enum class LyricColorMode(
+    val labelEn: String,
+    val labelId: String,
+    val swatchesArgb: List<Int>,
+) {
+    FOLLOW_ACCENT("Follow Theme Accent", "Ikuti Aksen Tema", listOf(0xFF38BDF8.toInt(), 0xFF818CF8.toInt(), 0xFFFFFFFF.toInt())),
+    MOOD_AUTO("Auto Lyric Mood", "Otomatis Suasana Lirik", listOf(0xFF60A5FA.toInt(), 0xFFF472B6.toInt(), 0xFFFBBF24.toInt())),
+    WORD_SHIFT("Shift Per Word", "Ganti Warna Tiap Kata", listOf(0xFFFB7185.toInt(), 0xFF34D399.toInt(), 0xFFA78BFA.toInt())),
+    HARMONIC_GRADIENT("Harmonic Gradient", "Gradasi Dua Warna", listOf(0xFF38BDF8.toInt(), 0xFFC084FC.toInt(), 0xFFF472B6.toInt())),
+    PASTEL_SOFT("Soft Pastel", "Pastel Lembut", listOf(0xFFFBCFE8.toInt(), 0xFFBAE6FD.toInt(), 0xFFBBF7D0.toInt())),
+    SUNSET_WARM("Sunset Warm", "Sunset Hangat", listOf(0xFFFCD34D.toInt(), 0xFFFB7185.toInt(), 0xFFF97316.toInt())),
+    OCEAN_NEON("Ocean Neon", "Ocean Neon", listOf(0xFF22D3EE.toInt(), 0xFF60A5FA.toInt(), 0xFFC084FC.toInt())),
+    RETRO_CREAM("Retro Cream", "Retro Krem", listOf(0xFFFDE68A.toInt(), 0xFF86EFAC.toInt(), 0xFFFB923C.toInt())),
+    MONO_CONTRAST("Mono Contrast", "Mono Kontras", listOf(0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt(), 0xFF38BDF8.toInt())),
+    CLASSIC_WHITE("Classic White", "Putih Polos", listOf(0xFFFFFFFF.toInt(), 0xFFE5E7EB.toInt(), 0xFFCBD5E1.toInt())),
 }
 
 enum class IdleMotionStyle(val labelEn: String, val labelId: String) {
@@ -232,6 +244,7 @@ data class OverlaySettings(
     val previewEnabled: Boolean = true,
     // Lyrics Animation & Timing
     val animationStyle: LyricAnimationStyle = LyricAnimationStyle.TORN_NOTES,
+    val lyricColorMode: LyricColorMode = LyricColorMode.FOLLOW_ACCENT,
     val idleMotion: IdleMotionStyle = IdleMotionStyle.OFF,
     val driftMotion: DriftMotionStyle = DriftMotionStyle.OFF,
     val tornNotes60Fps: Boolean = true,

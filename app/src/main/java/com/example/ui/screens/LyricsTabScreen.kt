@@ -37,10 +37,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import com.example.data.AppLanguage
 import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LyricAnimationStyle
+import com.example.data.LyricColorMode
 import com.example.data.LyricTextAlign
 import com.example.data.OverlaySettings
 import com.example.ui.AppStrings
@@ -70,15 +74,14 @@ fun LyricsTabScreen(
         "mesin".contains(q) || "tik".contains(q) || "typewriter".contains(q) || "delay".contains(q) ||
         "cepat".contains(q) || "lambat".contains(q) || "tempo".contains(q) || "robek".contains(q) ||
         "salju".contains(q) || "badai".contains(q) || "snow".contains(q) || "bulan".contains(q) ||
-        "monster".contains(q) || "moon".contains(q) || "fantasi".contains(q) ||
-        "karaoke".contains(q) || "kaca".contains(q) || "glass".contains(q) ||
-        "garis".contains(q) || "underline".contains(q) || "stabilo".contains(q) ||
-        "highlight".contains(q) || "blur".contains(q) || "fokus".contains(q) ||
-        "hujan".contains(q) || "rain".contains(q) || "sakura".contains(q) ||
-        "blossom".contains(q) || "cermin".contains(q) || "mirror".contains(q) ||
-        "flip".contains(q) || "kartu".contains(q) || "bioskop".contains(q) ||
-        "cinema".contains(q) || "elastis".contains(q) || "elastic".contains(q) ||
-        "cair".contains(q) || "liquid".contains(q) || "tirai".contains(q) || "curtain".contains(q)
+        "monster".contains(q) || "moon".contains(q) || "kaca".contains(q) || "sakura".contains(q) ||
+        "polaroid".contains(q) || "majalah".contains(q) || "magazine".contains(q) ||
+        "neon".contains(q) || "stiker".contains(q) || "kapur".contains(q) || "chalk".contains(q) ||
+        "cat air".contains(q) || "watercolor".contains(q) || "retro".contains(q) || "kaset".contains(q) ||
+        "awan".contains(q) || "cloud".contains(q) || "bintang".contains(q) || "star".contains(q) ||
+        "origami".contains(q) || "daun".contains(q) || "leaf".contains(q) || "glitch".contains(q) ||
+        "warna".contains(q) || "color".contains(q) || "mood".contains(q) || "suasana".contains(q) ||
+        "pastel".contains(q) || "sunset".contains(q) || "ocean".contains(q) || "gradasi".contains(q)
     val matchesTilt = q.isEmpty() || "tilt".contains(q) || "3d".contains(q) ||
         "perspective".contains(q) || "miring".contains(q) || "gpu".contains(q) ||
         "kertas".contains(q) || "gepeng".contains(q) || "paper".contains(q) || "posisi".contains(q) ||
@@ -407,6 +410,64 @@ fun LyricsTabScreen(
                     },
                     testTag = "lyrics_animation_dropdown",
                 )
+                Spacer(Modifier.height(10.dp))
+                StudioDropdown(
+                    label = strings.lyricColorModeLabel,
+                    selectedText = if (isId) settings.lyricColorMode.labelId else settings.lyricColorMode.labelEn,
+                    options = LyricColorMode.entries.map {
+                        it to (if (isId) it.labelId else it.labelEn)
+                    },
+                    onSelected = { colorMode ->
+                        onUpdateSettings { it.copy(lyricColorMode = colorMode) }
+                    },
+                    testTag = "lyric_color_mode_dropdown",
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LyricColorMode.entries.forEach { mode ->
+                        val selected = mode == settings.lyricColorMode
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) studio.accent.copy(alpha = 0.22f) else studio.inputBg,
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) studio.accent else studio.borderSubtle,
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onUpdateSettings { it.copy(lyricColorMode = mode) } }
+                                .testTag("color_mode_${mode.name.lowercase()}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                mode.swatchesArgb.forEach { argb ->
+                                    Spacer(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(argb)),
+                                    )
+                                }
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = if (isId) mode.labelId else mode.labelEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) studio.textPrimary else studio.textSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),

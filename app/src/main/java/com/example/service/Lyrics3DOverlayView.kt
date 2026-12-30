@@ -18,6 +18,8 @@ import com.example.data.DriftMotionStyle
 import com.example.data.IdleMotionStyle
 import com.example.data.LrcParser
 import com.example.data.LyricAnimationStyle
+import com.example.data.LyricColorMode
+import com.example.data.LyricColorPalette
 import com.example.data.LyricFontStyle
 import com.example.data.LyricLine
 import com.example.data.LyricTextAlign
@@ -53,6 +55,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
 
     private val specialEffects = LyricsSpecialEffects(context)
     private val cleanEffects = CleanLyricsEffectsRenderer()
+    private val dancingVariants = DancingVariantsRenderer()
     private val camera = Camera()
     private val cameraMatrix = Matrix()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -122,8 +125,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         this.previewMessageOverride = previewMessageOverride
 
         if (animChanged) {
-            val needsFiberBmp = newSettings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW ||
-                newSettings.animationStyle == LyricAnimationStyle.DANCING_SCATTER
+            val needsFiberBmp = newSettings.animationStyle == LyricAnimationStyle.DANCING_SCATTER
             specialEffects.releaseUnusedBitmap(needsFiberBmp)
             cachedLayoutKey = 0
             cachedTornKey = 0
@@ -134,8 +136,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     /** Releases optional non-essential caches on gaming memory pressure without tearing down the view. */
     fun trimCaches() {
         specialEffects.releaseUnusedBitmap(
-            needsFiberBitmap = settings.animationStyle == LyricAnimationStyle.TORN_FIBER_BW ||
-                settings.animationStyle == LyricAnimationStyle.DANCING_SCATTER,
+            needsFiberBitmap = settings.animationStyle == LyricAnimationStyle.DANCING_SCATTER,
         )
         cachedTornPaths.clear()
         cachedTornKey = 0
@@ -439,45 +440,23 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         }
         val activeEnterFrac = if (singleWordMode || settings.wordByWord) wordEnterFrac else lineEnterFrac
 
+        val resolvedColors = LyricColorPalette.resolve(
+            mode = settings.lyricColorMode,
+            lineText = activeLine.text,
+            wordIdx = activeWordIdx,
+            accentArgb = accentColor,
+        )
+        val effectiveAccentColor = if (settings.lyricColorMode == LyricColorMode.CLASSIC_WHITE) {
+            accentColor
+        } else {
+            resolvedColors.activeInk
+        }
+
         val renderedBottomY: Float = when (settings.animationStyle) {
             LyricAnimationStyle.TORN_NOTES -> {
-                drawTornNotes(canvas, activeLine, fullTargetText, displayText, cx, cy, density, baseAlpha, maxContentW, align, singleWordMode)
-            }
-            LyricAnimationStyle.TORN_FIBER_BW -> {
-                val padX = if (singleWordMode) 1.18f else 1.0f
-                val rows = computeCachedLayout(
-                    keySeed = activeLine.startMs,
-                    text = fullTargetText,
-                    baseSizePx = settings.fontSizeSp * padX * density,
-                    maxWidth = (maxContentW - 30f * density).coerceAtLeast(70f * density),
-                    maxHeight = (height * 0.82f).coerceAtLeast(68f * density),
-                    maxLines = if (singleWordMode) 2 else 5,
-                    rowGapPx = 5f * density,
-                    rowPadYPx = 6.5f * density,
-                    useNonLatin = useNonLatinFallback,
-                )
-                val drawRows = if (typewriterOn) sliceRowsToCharCount(rows, displayText.length) else rows
-                textPaint.textSize = cachedFontSizePx
-                specialEffects.drawTornFiberBw(
-                    canvas = canvas,
-                    rows = drawRows,
-                    lineStartMs = activeLine.startMs,
-                    textPaint = textPaint,
-                    shadowPaint = shadowPaint,
-                    settings = settings,
-                    cx = cx,
-                    cy = cy,
-                    density = density,
-                    baseAlpha = baseAlpha,
-                    maxContentW = maxContentW,
-                    align = align,
-                    wordAppearFrac = activeEnterFrac,
-                    elapsedSec = elapsedSec,
-                    stripCenterXFn = ::stripCenterX,
-                )
+                drawTornNotes(canvas, activeLine, fullTargetText, displayText, cx, cy, density, baseAlpha, maxContentW, align, singleWordMode, resolvedColors)
             }
             LyricAnimationStyle.DANCING_SCATTER,
-            LyricAnimationStyle.GRAFFITI_SPRAY,
             LyricAnimationStyle.COMIC_POP,
             LyricAnimationStyle.SNOW_BLIZZARD,
             LyricAnimationStyle.DARK_MOON_MONSTER -> {
@@ -500,7 +479,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     wordEnterFrac = wordEnterFrac,
                     wordExitFrac = wordExitFrac,
                     textPaint = textPaint,
-                    accentColor = accentColor,
+                    accentColor = effectiveAccentColor,
                     baseAlpha = baseAlpha,
                     singleWordOnly = singleWordMode,
                     viewW = width.toFloat(),
@@ -526,45 +505,25 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     cx = cx,
                     cy = cy,
                     density = density,
-                    accentColor = accentColor,
+                    accentColor = effectiveAccentColor,
                     baseAlpha = baseAlpha,
                     elapsedSec = elapsedSec,
                     maxContentW = maxContentW,
                     useNonLatinFallback = useNonLatinFallback,
                     align = align,
                     singleWordMode = singleWordMode,
+                    resolvedColors = resolvedColors,
                 )
             }
-            LyricAnimationStyle.BOUNCE_WAVE -> {
-                drawBounceWave(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, elapsedSec, maxContentW, align, singleWordMode, useNonLatinFallback, typewriterOn)
-            }
-            LyricAnimationStyle.FLOAT_FADE -> {
-                drawFloatFade(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback, typewriterOn)
-            }
-            LyricAnimationStyle.KARAOKE_WIPE,
             LyricAnimationStyle.FROSTED_GLASS_PILL,
-            LyricAnimationStyle.MINIMAL_UNDERLINE,
-            LyricAnimationStyle.EDITORIAL_HIGHLIGHT,
-            LyricAnimationStyle.FOCUS_BLUR_REVEAL,
-            LyricAnimationStyle.RAINDROP_GLASS,
-            LyricAnimationStyle.CHERRY_BLOSSOM,
-            LyricAnimationStyle.MIRROR_REFLECTION,
-            LyricAnimationStyle.FLIP_CARD_3D,
-            LyricAnimationStyle.CINEMA_SUBTITLE,
-            LyricAnimationStyle.ELASTIC_SNAP,
-            LyricAnimationStyle.LIQUID_WAVE,
-            LyricAnimationStyle.SPLIT_CURTAIN -> {
+            LyricAnimationStyle.CHERRY_BLOSSOM -> {
                 cleanEffects.draw(
                     style = settings.animationStyle,
                     canvas = canvas,
                     activeLine = activeLine,
-                    words = lineWords,
-                    activeWordIdx = activeWordIdx,
                     fullTargetText = fullTargetText,
                     displayText = displayText,
-                    lineProgress = lineProgress,
                     lineEnterFrac = lineEnterFrac,
-                    wordEnterFrac = wordEnterFrac,
                     textPaint = textPaint,
                     fontSizeSp = settings.fontSizeSp,
                     viewW = width.toFloat(),
@@ -573,14 +532,54 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
                     cy = cy,
                     maxContentW = maxContentW,
                     density = density,
-                    accentColor = accentColor,
+                    resolvedColors = resolvedColors,
                     baseAlpha = baseAlpha,
                     elapsedSec = elapsedSec,
                     align = align,
                     singleWordMode = singleWordMode,
-                    wordByWord = settings.wordByWord,
                     typewriterOn = typewriterOn,
                     useNonLatinFallback = useNonLatinFallback,
+                )
+            }
+            LyricAnimationStyle.POLAROID_SCATTER,
+            LyricAnimationStyle.MAGAZINE_CUTOUT,
+            LyricAnimationStyle.NEON_STICKER_DANCE,
+            LyricAnimationStyle.CHALKBOARD_DANCE,
+            LyricAnimationStyle.WATERCOLOR_SPLASH,
+            LyricAnimationStyle.RETRO_TAPE_LABELS,
+            LyricAnimationStyle.PASTEL_CLOUD_CHIPS,
+            LyricAnimationStyle.STARDUST_NIGHT,
+            LyricAnimationStyle.ORIGAMI_FOLD,
+            LyricAnimationStyle.BOTANICAL_LEAF,
+            LyricAnimationStyle.CYBER_GLITCH_DANCE -> {
+                val danceScale = if (singleWordMode) 1.24f else 0.96f
+                textPaint.textSize = (settings.fontSizeSp * danceScale * density).coerceIn(13f * density, height * 0.34f)
+                val wordsForRender = if (typewriterOn && activeWordObj != null) {
+                    val wDur = (activeWordObj.endMs - activeWordObj.startMs).coerceAtLeast(120L)
+                    val typed = LyricsSyncEngine.computeTypewriterText(activeWordObj.text, revealPosMs, activeWordObj.startMs, wDur)
+                    lineWords.mapIndexed { idx, w -> if (idx == activeWordIdx) w.copy(text = typed) else w }
+                } else {
+                    lineWords
+                }
+                dancingVariants.draw(
+                    style = settings.animationStyle,
+                    canvas = canvas,
+                    line = activeLine,
+                    words = wordsForRender,
+                    activeWordIdx = activeWordIdx,
+                    wordEnterFrac = wordEnterFrac,
+                    textPaint = textPaint,
+                    resolvedColors = resolvedColors,
+                    baseAlpha = baseAlpha,
+                    singleWordOnly = singleWordMode,
+                    viewW = width.toFloat(),
+                    viewH = height.toFloat(),
+                    cx = cx,
+                    cy = cy,
+                    maxContentW = maxContentW,
+                    density = density,
+                    elapsedSec = elapsedSec,
+                    align = align,
                 )
             }
         }
@@ -597,11 +596,11 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         canvas.restore()
 
         val hasAmbientBackdrop = (currentLive.isPlaying || previewMode) && (
-            settings.animationStyle == LyricAnimationStyle.GRAFFITI_SPRAY ||
-                settings.animationStyle == LyricAnimationStyle.COMIC_POP ||
+            settings.animationStyle == LyricAnimationStyle.COMIC_POP ||
                 settings.animationStyle == LyricAnimationStyle.SNOW_BLIZZARD ||
                 settings.animationStyle == LyricAnimationStyle.DARK_MOON_MONSTER ||
-                cleanEffects.hasAmbientBackdrop(settings.animationStyle)
+                cleanEffects.hasAmbientBackdrop(settings.animationStyle) ||
+                dancingVariants.hasAmbientBackdrop(settings.animationStyle)
             )
         val shouldAnimate = currentLive.isPlaying ||
             hasAmbientBackdrop ||
@@ -662,6 +661,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         maxContentW: Float,
         align: LyricTextAlign,
         singleWordMode: Boolean,
+        resolvedColors: com.example.data.ResolvedLyricColors,
     ): Float {
         if (layoutText.isBlank()) return cy
         val baseSize = settings.fontSizeSp * (if (singleWordMode) 1.24f else 1.0f) * density
@@ -739,7 +739,14 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             canvas.restore()
 
             val paperAlpha = if (rowIdx == layoutRows.lastIndex) baseAlpha else (baseAlpha * 0.93f).toInt()
-            paperPaint.color = Color.argb(paperAlpha, 246, 242, 236)
+            val paperTint = if (settings.lyricColorMode == LyricColorMode.CLASSIC_WHITE) {
+                Color.argb(paperAlpha, 246, 242, 236)
+            } else {
+                val pal = resolvedColors.chipPalette[rowIdx % resolvedColors.chipPalette.size]
+                val washed = LyricColorPalette.blendTowardWhite(pal, 0.72f)
+                Color.argb(paperAlpha, Color.red(washed), Color.green(washed), Color.blue(washed))
+            }
+            paperPaint.color = paperTint
             canvas.drawPath(path, paperPaint)
 
             textPaint.color = Color.argb(paperAlpha, 20, 17, 17)
@@ -769,6 +776,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         useNonLatinFallback: Boolean,
         align: LyricTextAlign,
         singleWordMode: Boolean,
+        resolvedColors: com.example.data.ResolvedLyricColors,
     ): Float {
         val activeWord = words.getOrNull(activeWordIdx)
         val targetText = if (singleWordMode && activeWord != null) activeWord.text else line.text
@@ -805,7 +813,13 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         val fontSizePx = cachedFontSizePx
         textPaint.textSize = fontSizePx
         textPaint.textAlign = toPaintAlign(align)
-        textPaint.color = Color.argb(baseAlpha, 250, 246, 246)
+        val twInk = if (settings.lyricColorMode == LyricColorMode.CLASSIC_WHITE) {
+            Color.argb(baseAlpha, 250, 246, 246)
+        } else {
+            val c = resolvedColors.activeInk
+            Color.argb(baseAlpha, Color.red(c), Color.green(c), Color.blue(c))
+        }
+        textPaint.color = twInk
 
         val rows = if (typewriterOn) sliceRowsToCharCount(layoutRows, shown.length, cursor) else layoutRows
         val lineH = fontSizePx * 1.24f

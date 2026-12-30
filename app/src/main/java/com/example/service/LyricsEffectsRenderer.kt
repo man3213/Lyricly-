@@ -207,19 +207,6 @@ internal class LyricsSpecialEffects(private val context: Context) {
 
         // Lightweight living ambient backgrounds (zero allocations, GPU-friendly for gaming)
         when (style) {
-            LyricAnimationStyle.GRAFFITI_SPRAY -> drawGraffitiSprayBackdrop(
-                canvas = canvas,
-                left = frameLeft,
-                top = frameTop,
-                right = frameRight,
-                bottom = frameBottom,
-                accentColor = accentColor,
-                baseAlpha = baseAlpha,
-                density = density,
-                elapsedSec = elapsedSec,
-                wordEnterFrac = wordEnterFrac,
-                wordSeed = (line.startMs.toInt() * 13) + activeWordIdx * 41,
-            )
             LyricAnimationStyle.COMIC_POP -> drawCartoonBackdrop(
                 canvas = canvas,
                 left = frameLeft,
@@ -384,7 +371,6 @@ internal class LyricsSpecialEffects(private val context: Context) {
             val laneCy = frameTop + laneStep * (slot + 0.5f)
             val rng = Random((line.startMs.toInt() * 31) + idx * 73)
             val jitterRot = when (style) {
-                LyricAnimationStyle.GRAFFITI_SPRAY -> rng.nextFloat() * 14f - 7f
                 LyricAnimationStyle.COMIC_POP -> rng.nextFloat() * 11f - 5.5f
                 else -> rng.nextFloat() * 9f - 4.5f
             }
@@ -462,7 +448,6 @@ internal class LyricsSpecialEffects(private val context: Context) {
 
         when (style) {
             LyricAnimationStyle.DANCING_SCATTER -> drawTornChipBody(canvas, text, bmp, textPaint, stripW, stripH, alpha, (wordIdx and 1) == 0, seed, density, paperRoughness)
-            LyricAnimationStyle.GRAFFITI_SPRAY -> drawGraffitiSprayBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor, isCurrent)
             LyricAnimationStyle.COMIC_POP -> drawComicPopBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, accentColor)
             LyricAnimationStyle.SNOW_BLIZZARD -> drawSnowBlizzardBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, seed, density, isCurrent)
             LyricAnimationStyle.DARK_MOON_MONSTER -> drawDarkMoonBody(canvas, text, textPaint, stripW, stripH, alpha, wordIdx, density, isCurrent)

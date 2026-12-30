@@ -20,6 +20,7 @@ data class AppStrings(
     // Lyrics Tab
     val sectionAnimationTiming: String,
     val lyricsAnimation: String,
+    val lyricColorModeLabel: String,
     val idleMotion: String,
     val driftMotion: String,
     val tornNotes60Fps: String,
@@ -249,6 +250,7 @@ private val EnglishStrings = AppStrings(
     previewOffHint = "Live preview paused",
     sectionAnimationTiming = "ANIMATION & TIMING",
     lyricsAnimation = "Lyrics animation",
+    lyricColorModeLabel = "Lyrics color",
     idleMotion = "Idle motion",
     driftMotion = "Drift motion",
     tornNotes60Fps = "Smooth 60 fps",
@@ -472,6 +474,7 @@ private val IndonesianStrings = AppStrings(
     previewOffHint = "Pratinjau dijeda",
     sectionAnimationTiming = "ANIMASI & WAKTU",
     lyricsAnimation = "Animasi lirik",
+    lyricColorModeLabel = "Warna lirik",
     idleMotion = "Gerak diam",
     driftMotion = "Gerak melayang",
     tornNotes60Fps = "Animasi halus 60 fps",

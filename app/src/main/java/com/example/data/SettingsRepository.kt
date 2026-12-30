@@ -40,10 +40,15 @@ class SettingsRepository private constructor(context: Context) {
             lyricsWindowEnabled = prefs.getBoolean("lyricsWindowEnabled", false),
             previewEnabled = prefs.getBoolean("previewEnabled", true),
             animationStyle = when (val rawAnim = prefs.getString("animationStyle", null)) {
-                "MARKER_TAG" -> LyricAnimationStyle.GRAFFITI_SPRAY
-                "STICKER_BOMB" -> LyricAnimationStyle.COMIC_POP
+                "MARKER_TAG", "GRAFFITI_SPRAY", "STICKER_BOMB",
+                "ELASTIC_SNAP", "BOUNCE_WAVE", "FLOAT_FADE" -> LyricAnimationStyle.DANCING_SCATTER
+                "TORN_FIBER_BW", "KARAOKE_WIPE", "MINIMAL_UNDERLINE",
+                "EDITORIAL_HIGHLIGHT", "FOCUS_BLUR_REVEAL", "RAINDROP_GLASS",
+                "MIRROR_REFLECTION", "FLIP_CARD_3D", "CINEMA_SUBTITLE",
+                "LIQUID_WAVE", "SPLIT_CURTAIN" -> LyricAnimationStyle.TORN_NOTES
                 else -> enumOrDefault(rawAnim, LyricAnimationStyle.TORN_NOTES)
             },
+            lyricColorMode = enumOrDefault(prefs.getString("lyricColorMode", null), LyricColorMode.FOLLOW_ACCENT),
             idleMotion = enumOrDefault(prefs.getString("idleMotion", null), IdleMotionStyle.OFF),
             driftMotion = enumOrDefault(prefs.getString("driftMotion", null), DriftMotionStyle.OFF),
             tornNotes60Fps = prefs.getBoolean("tornNotes60Fps", true),
@@ -109,6 +114,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("lyricsWindowEnabled", s.lyricsWindowEnabled)
             .putBoolean("previewEnabled", s.previewEnabled)
             .putString("animationStyle", s.animationStyle.name)
+            .putString("lyricColorMode", s.lyricColorMode.name)
             .putString("idleMotion", s.idleMotion.name)
             .putString("driftMotion", s.driftMotion.name)
             .putBoolean("tornNotes60Fps", s.tornNotes60Fps)
