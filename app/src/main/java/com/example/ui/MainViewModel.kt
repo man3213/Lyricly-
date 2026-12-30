@@ -79,6 +79,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _showEditLyricsSheet = MutableStateFlow(false)
     val showEditLyricsSheet: StateFlow<Boolean> = _showEditLyricsSheet.asStateFlow()
 
+    private val _showTapSyncSheet = MutableStateFlow(false)
+    val showTapSyncSheet: StateFlow<Boolean> = _showTapSyncSheet.asStateFlow()
+
     private val _clockPositionMs = MutableStateFlow(0L)
     val clockPositionMs: StateFlow<Long> = _clockPositionMs.asStateFlow()
 
@@ -104,6 +107,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     if (_clockPositionMs.value != 0L) _clockPositionMs.value = 0L
                     delay(500L)
+                }
+            }
+        }
+        viewModelScope.launch {
+            PlaybackStateBus.pendingOpenTapSync.collect { requested ->
+                if (requested) {
+                    PlaybackStateBus.consumeOpenTapSync()
+                    _showTapSyncSheet.value = true
                 }
             }
         }
@@ -139,6 +150,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeEditLyrics() {
         _showEditLyricsSheet.value = false
+    }
+
+    fun openTapSync() {
+        _showTapSyncSheet.value = true
+    }
+
+    fun closeTapSync() {
+        _showTapSyncSheet.value = false
+    }
+
+    fun applyLyricsOffset(offsetSec: Float) {
+        val rounded = com.example.data.LyricsSyncEngine.roundOffsetSec(offsetSec)
+        updateSettings { it.copy(lyricsOffsetSec = rounded) }
+        val formatted = if (kotlin.math.abs(rounded) < 0.005f) {
+            "0.00s"
+        } else {
+            String.format(java.util.Locale.US, "%+.2fs", rounded)
+        }
+        _toastMessage.value = "${stringsFor(settings.value.language).tapSyncOffsetSavedToast}: $formatted"
     }
 
     fun clearToast() {

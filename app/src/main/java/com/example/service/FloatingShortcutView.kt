@@ -39,6 +39,9 @@ class FloatingShortcutView(
     private val onPlayPause: () -> Unit,
     private val onSkipNext: () -> Unit,
     private val onOpenApp: () -> Unit,
+    private val onNudgeOffset: (deltaSec: Float) -> Unit,
+    private val onResetOffset: () -> Unit,
+    private val onOpenTapSync: () -> Unit,
     private val onDragMove: (dx: Int, dy: Int, isDown: Boolean) -> Unit,
     private val onDragCommitEdge: (snapLeft: Boolean) -> Unit,
     private val onLayoutModeChanged: (expanded: Boolean, dockedLeft: Boolean) -> Unit,
@@ -65,6 +68,8 @@ class FloatingShortcutView(
     private lateinit var btnPlayPause: ImageView
     private lateinit var btnNext: ImageView
     private lateinit var btnOpen: ImageView
+    private lateinit var offsetReadoutChip: android.widget.TextView
+    private lateinit var btnTapSync: android.widget.TextView
 
     private val autoDockRunnable = Runnable {
         styleToastView.visibility = View.GONE
@@ -121,18 +126,23 @@ class FloatingShortcutView(
     }
 
     private fun buildPanel() {
-        actionPanel.orientation = HORIZONTAL
-        actionPanel.gravity = Gravity.CENTER_VERTICAL
-        val padH = (6 * density).roundToInt()
-        val padV = (4 * density).roundToInt()
+        actionPanel.orientation = VERTICAL
+        actionPanel.gravity = Gravity.CENTER_HORIZONTAL
+        val padH = (8 * density).roundToInt()
+        val padV = (6 * density).roundToInt()
         actionPanel.setPadding(padH, padV, padH, padV)
         actionPanel.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 24f * density
-            setColor(Color.argb(232, 18, 22, 32))
+            cornerRadius = 20f * density
+            setColor(Color.argb(236, 16, 20, 30))
             setStroke((1f * density).roundToInt(), Color.argb(95, 255, 255, 255))
         }
         actionPanel.visibility = View.GONE
+
+        val topRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
 
         btnLyrics = makeActionButton(android.R.drawable.ic_menu_view, "Toggle lirik") {
             onToggleLyrics(); resetIdleTimer()
@@ -158,13 +168,76 @@ class FloatingShortcutView(
             resetIdleTimer()
         }
 
-        actionPanel.addView(btnLyrics)
-        actionPanel.addView(btnLock)
-        actionPanel.addView(btnAnimStyle)
-        actionPanel.addView(btnSingleWord)
-        actionPanel.addView(btnPlayPause)
-        actionPanel.addView(btnNext)
-        actionPanel.addView(btnOpen)
+        topRow.addView(btnLyrics)
+        topRow.addView(btnLock)
+        topRow.addView(btnAnimStyle)
+        topRow.addView(btnSingleWord)
+        topRow.addView(btnPlayPause)
+        topRow.addView(btnNext)
+        topRow.addView(btnOpen)
+
+        val syncRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (5 * density).roundToInt()
+            }
+        }
+
+        val btnMinus = makeTextChip("−0.1s", "Perlambat lirik 0.1 detik") {
+            onNudgeOffset(-0.1f); resetIdleTimer()
+        }
+        offsetReadoutChip = makeTextChip("0.00s", "Ketuk untuk reset offset lirik") {
+            onResetOffset(); resetIdleTimer()
+        }.apply {
+            minWidth = (54 * density).roundToInt()
+        }
+        val btnPlus = makeTextChip("+0.1s", "Percepat lirik 0.1 detik") {
+            onNudgeOffset(0.1f); resetIdleTimer()
+        }
+        btnTapSync = makeTextChip("Tap Sync", "Buka kalibrasi ketuk vokal") {
+            onOpenTapSync()
+            setExpandedInternal(false, notifyLayout = true)
+            resetIdleTimer()
+        }.apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, (28 * density).roundToInt()).apply {
+                marginStart = (6 * density).roundToInt()
+            }
+        }
+
+        syncRow.addView(btnMinus)
+        syncRow.addView(offsetReadoutChip)
+        syncRow.addView(btnPlus)
+        syncRow.addView(btnTapSync)
+
+        actionPanel.addView(topRow)
+        actionPanel.addView(syncRow)
+    }
+
+    private fun makeTextChip(label: String, contentDesc: String, onClick: () -> Unit): android.widget.TextView {
+        val padH = (9 * density).roundToInt()
+        val heightPx = (28 * density).roundToInt()
+        return android.widget.TextView(context).apply {
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, heightPx).apply {
+                marginStart = (2 * density).roundToInt()
+                marginEnd = (2 * density).roundToInt()
+            }
+            setPadding(padH, 0, padH, 0)
+            gravity = Gravity.CENTER
+            text = label
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            contentDescription = contentDesc
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.argb(46, 255, 255, 255))
+                setStroke((0.8f * density).roundToInt(), Color.argb(72, 255, 255, 255))
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun makeActionButton(iconRes: Int, contentDesc: String, onClick: () -> Unit): ImageView {
@@ -295,6 +368,24 @@ class FloatingShortcutView(
         btnPlayPause.setColorFilter(if (isPlaying) accent else Color.WHITE)
         btnNext.setColorFilter(Color.WHITE)
         btnOpen.setColorFilter(Color.WHITE)
+
+        val offset = settings.lyricsOffsetSec
+        offsetReadoutChip.text = if (abs(offset) < 0.005f) {
+            "0.00s"
+        } else {
+            String.format(java.util.Locale.US, "%+.2fs", offset)
+        }
+        (offsetReadoutChip.background as? GradientDrawable)?.apply {
+            if (abs(offset) < 0.005f) {
+                setColor(Color.argb(38, 255, 255, 255))
+            } else {
+                setColor(Color.argb(95, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            }
+        }
+        (btnTapSync.background as? GradientDrawable)?.apply {
+            setColor(Color.argb(72, Color.red(accent), Color.green(accent), Color.blue(accent)))
+            setStroke((1f * density).roundToInt(), Color.argb(170, Color.red(accent), Color.green(accent), Color.blue(accent)))
+        }
     }
 
     private fun tintToggleButton(view: ImageView, active: Boolean, activeColor: Int) {

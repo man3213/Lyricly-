@@ -287,9 +287,10 @@ class OfflineAudioPlayer private constructor(context: Context) : TransportContro
         requestAudioFocus()
         mediaPlayer = mp
         mp.start()
+        val initialPos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
 
         PlaybackStateBus.updateLyricsState(finalLyrics)
-        pushTrackState(syncedTrack, positionMs = 0L, isPlaying = true)
+        pushTrackState(syncedTrack, positionMs = initialPos, isPlaying = true)
         autoOpenOverlayIfEnabled()
         startDriftSyncLoop()
     }
@@ -362,8 +363,11 @@ class OfflineAudioPlayer private constructor(context: Context) : TransportContro
     private fun startDriftSyncLoop() {
         driftSyncJob?.cancel()
         driftSyncJob = scope.launch {
+            var tick = 0
             while (isActive) {
-                delay(320L)
+                // Fast initial locks absorb MediaPlayer audio pipeline warmup latency right after Play/Seek
+                delay(if (tick < 2) 65L else 120L)
+                tick++
                 val mp = mediaPlayer ?: break
                 val track = currentTrackOrNull() ?: break
                 val playing = runCatching { mp.isPlaying }.getOrDefault(false)
@@ -372,8 +376,8 @@ class OfflineAudioPlayer private constructor(context: Context) : TransportContro
                 val live = PlaybackStateBus.liveTrack.value
                 if (live != null && live.offlineTrackId == track.id) {
                     val interpolated = PlaybackStateBus.interpolatedPositionMs(live)
-                    // Only re-emit when actual audio clock drifts > 45ms to eliminate jitter & extra GC
-                    if (abs(actualPos - interpolated) > 45L) {
+                    // Tight 20ms threshold keeps offline lyrics locked right onto audio samples
+                    if (abs(actualPos - interpolated) > 20L) {
                         pushTrackState(track, actualPos, isPlaying = true)
                     }
                 }

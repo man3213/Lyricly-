@@ -406,7 +406,7 @@ class LyricsOverlayService : Service() {
         val collapsedW = (46f * density).roundToInt()
         val expandedW = (348f * density).roundToInt().coerceAtMost((screenW - 8f * density).roundToInt().coerceAtLeast(collapsedW))
         val targetW = if (shortcutExpanded) expandedW else collapsedW
-        val targetH = if (shortcutExpanded) (86f * density).roundToInt() else (56f * density).roundToInt()
+        val targetH = if (shortcutExpanded) (124f * density).roundToInt() else (56f * density).roundToInt()
         val posX = if (settings.shortcutEdgeLeft) 0 else (screenW - targetW).coerceAtLeast(0)
         val posY = ((screenH * settings.shortcutYFrac) - targetH / 2f).roundToInt()
             .coerceIn((24f * density).roundToInt(), (screenH - targetH - 24f * density).roundToInt().coerceAtLeast(0))
@@ -449,6 +449,37 @@ class LyricsOverlayService : Service() {
                 }
                 runCatching { startActivity(open) }
             },
+            onNudgeOffset = { deltaSec ->
+                var newOffset = 0f
+                var isId = true
+                settingsRepo.update { cur ->
+                    isId = cur.language == AppLanguage.ID
+                    newOffset = com.example.data.LyricsSyncEngine.roundOffsetSec(cur.lyricsOffsetSec + deltaSec)
+                    cur.copy(lyricsOffsetSec = newOffset)
+                }
+                val formatted = String.format(java.util.Locale.US, "%+.2fs", newOffset)
+                val msg = when {
+                    kotlin.math.abs(newOffset) < 0.005f -> if (isId) "Offset lirik: 0.00s" else "Lyrics offset: 0.00s"
+                    newOffset > 0f -> if (isId) "Lirik lebih cepat ($formatted)" else "Lyrics earlier ($formatted)"
+                    else -> if (isId) "Lirik lebih lambat ($formatted)" else "Lyrics later ($formatted)"
+                }
+                shortcutView?.showStyleToast(msg)
+            },
+            onResetOffset = {
+                var isId = true
+                settingsRepo.update { cur ->
+                    isId = cur.language == AppLanguage.ID
+                    cur.copy(lyricsOffsetSec = 0f)
+                }
+                shortcutView?.showStyleToast(if (isId) "Offset direset (0.00s)" else "Offset reset (0.00s)")
+            },
+            onOpenTapSync = {
+                PlaybackStateBus.requestOpenTapSync()
+                val open = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                runCatching { startActivity(open) }
+            },
             onDragMove = { dx, dy, isDown ->
                 val lp = shortcutParams ?: return@FloatingShortcutView
                 val sv = shortcutView ?: return@FloatingShortcutView
@@ -479,7 +510,7 @@ class LyricsOverlayService : Service() {
                 } else {
                     (46f * d).roundToInt()
                 }
-                val h = if (expanded) (86f * d).roundToInt() else (56f * d).roundToInt()
+                val h = if (expanded) (124f * d).roundToInt() else (56f * d).roundToInt()
                 lp.width = w
                 lp.height = h
                 lp.x = if (dockedLeft) 0 else (sw - w).coerceAtLeast(0)

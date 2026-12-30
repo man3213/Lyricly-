@@ -58,6 +58,7 @@ fun LyricsTabScreen(
     strings: AppStrings,
     searchQuery: String,
     onUpdateSettings: ((OverlaySettings) -> OverlaySettings) -> Unit,
+    onOpenTapSync: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val studio = LocalStudioColors.current
@@ -69,7 +70,15 @@ fun LyricsTabScreen(
         "mesin".contains(q) || "tik".contains(q) || "typewriter".contains(q) || "delay".contains(q) ||
         "cepat".contains(q) || "lambat".contains(q) || "tempo".contains(q) || "robek".contains(q) ||
         "salju".contains(q) || "badai".contains(q) || "snow".contains(q) || "bulan".contains(q) ||
-        "monster".contains(q) || "moon".contains(q) || "fantasi".contains(q)
+        "monster".contains(q) || "moon".contains(q) || "fantasi".contains(q) ||
+        "karaoke".contains(q) || "kaca".contains(q) || "glass".contains(q) ||
+        "garis".contains(q) || "underline".contains(q) || "stabilo".contains(q) ||
+        "highlight".contains(q) || "blur".contains(q) || "fokus".contains(q) ||
+        "hujan".contains(q) || "rain".contains(q) || "sakura".contains(q) ||
+        "blossom".contains(q) || "cermin".contains(q) || "mirror".contains(q) ||
+        "flip".contains(q) || "kartu".contains(q) || "bioskop".contains(q) ||
+        "cinema".contains(q) || "elastis".contains(q) || "elastic".contains(q) ||
+        "cair".contains(q) || "liquid".contains(q) || "tirai".contains(q) || "curtain".contains(q)
     val matchesTilt = q.isEmpty() || "tilt".contains(q) || "3d".contains(q) ||
         "perspective".contains(q) || "miring".contains(q) || "gpu".contains(q) ||
         "kertas".contains(q) || "gepeng".contains(q) || "paper".contains(q) || "posisi".contains(q) ||
@@ -501,11 +510,32 @@ fun LyricsTabScreen(
                         String.format(java.util.Locale.US, "%+.2fs", settings.lyricsOffsetSec)
                     },
                     onValueChange = { v ->
-                        val rounded = (v * 20f).roundToInt() / 20f
+                        val rounded = com.example.data.LyricsSyncEngine.roundOffsetSec(v)
                         onUpdateSettings { it.copy(lyricsOffsetSec = rounded) }
                     },
                     testTag = "lyrics_offset_slider",
                 )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onOpenTapSync,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_tap_sync_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TouchApp,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.tapSyncButton)
+                    }
+                }
             }
         }
     }

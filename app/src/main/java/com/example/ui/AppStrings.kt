@@ -214,6 +214,22 @@ data class AppStrings(
     val offlineAutoFindNotFound: String,
     val offlineAutoFindMatched: String,
     val exactDurationLabel: String,
+    // Tap Sync
+    val tapSyncButton: String,
+    val tapSyncTitle: String,
+    val tapSyncSubtitle: String,
+    val tapSyncNoTrackTitle: String,
+    val tapSyncNoTrackDesc: String,
+    val tapSyncTargetLabel: String,
+    val tapSyncTapLabel: String,
+    val tapSyncTapAgainLabel: String,
+    val tapSyncSamplesPrefix: String,
+    val tapSyncEarlierPrefix: String,
+    val tapSyncLaterPrefix: String,
+    val tapSyncNeutralLabel: String,
+    val tapSyncApply: String,
+    val tapSyncReset: String,
+    val tapSyncOffsetSavedToast: String,
 )
 
 private val EnglishStrings = AppStrings(
@@ -422,6 +438,21 @@ private val EnglishStrings = AppStrings(
     offlineAutoFindNotFound = "No matching lyrics found. Try editing the title or artist.",
     offlineAutoFindMatched = "Matched",
     exactDurationLabel = "Exact",
+    tapSyncButton = "Tap Sync",
+    tapSyncTitle = "Tap Sync Calibration",
+    tapSyncSubtitle = "Tap the button right when the singer starts the target line (1–3 taps for best accuracy).",
+    tapSyncNoTrackTitle = "Play a song with synced lyrics first",
+    tapSyncNoTrackDesc = "Start Spotify, YouTube Music, or an Offline track with timestamps to calibrate vocal timing.",
+    tapSyncTargetLabel = "Target vocal line",
+    tapSyncTapLabel = "TAP ON VOCAL",
+    tapSyncTapAgainLabel = "TAP NEXT LINE",
+    tapSyncSamplesPrefix = "Samples",
+    tapSyncEarlierPrefix = "Lyrics earlier",
+    tapSyncLaterPrefix = "Lyrics later",
+    tapSyncNeutralLabel = "No offset",
+    tapSyncApply = "Apply",
+    tapSyncReset = "Reset",
+    tapSyncOffsetSavedToast = "Lyrics offset updated",
 )
 
 private val IndonesianStrings = AppStrings(
@@ -630,6 +661,21 @@ private val IndonesianStrings = AppStrings(
     offlineAutoFindNotFound = "Lirik yang cocok belum ditemukan. Coba perpendek judul atau rapikan nama artis.",
     offlineAutoFindMatched = "Cocok",
     exactDurationLabel = "Pas",
+    tapSyncButton = "Tap Sync",
+    tapSyncTitle = "Kalibrasi Tap Sync",
+    tapSyncSubtitle = "Ketuk tombol tepat saat penyanyi mulai menyanyikan baris target (1–3 ketukan agar makin presisi).",
+    tapSyncNoTrackTitle = "Putar lagu dengan lirik tersinkron dulu",
+    tapSyncNoTrackDesc = "Putar Spotify, YouTube Music, atau lagu Offline yang memiliki timestamp LRC untuk mengkalibrasi waktu vokal.",
+    tapSyncTargetLabel = "Baris target vokal",
+    tapSyncTapLabel = "KETUK SAAT VOKAL",
+    tapSyncTapAgainLabel = "KETUK BARIS BERIKUT",
+    tapSyncSamplesPrefix = "Sampel",
+    tapSyncEarlierPrefix = "Lirik lebih cepat",
+    tapSyncLaterPrefix = "Lirik lebih lambat",
+    tapSyncNeutralLabel = "Tanpa offset",
+    tapSyncApply = "Terapkan",
+    tapSyncReset = "Reset",
+    tapSyncOffsetSavedToast = "Offset lirik diperbarui",
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =

@@ -387,16 +387,31 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
     private fun applyBroadcastTrack(track: MediaTrackInfo) {
         val prev = PlaybackStateBus.liveTrack.value
         val sameSong = prev != null && prev.songKey == track.songKey
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val hasFreshMediaSession = sameSong && prev != null &&
+            activeController?.packageName?.contains("spotify", ignoreCase = true) == true &&
+            prev.isPlaying == track.isPlaying &&
+            (nowElapsed - prev.positionUpdateElapsedMs) in 0L..1_800L
         val merged = if (sameSong && prev != null) {
+            val safePos = when {
+                hasFreshMediaSession -> PlaybackStateBus.interpolatedPositionMs(prev)
+                track.positionMs > 0L -> track.positionMs
+                else -> PlaybackStateBus.interpolatedPositionMs(prev)
+            }
+            val safeUpdateElapsed = if (hasFreshMediaSession) prev.positionUpdateElapsedMs else track.positionUpdateElapsedMs
+            val safeAnchorPos = if (hasFreshMediaSession) prev.positionMs else safePos
             track.copy(
                 durationMs = if (track.durationMs > 5_000L) track.durationMs else prev.durationMs,
                 albumArt = track.albumArt ?: prev.albumArt,
-                positionMs = if (track.positionMs > 0L) track.positionMs else PlaybackStateBus.interpolatedPositionMs(prev),
+                positionMs = safeAnchorPos,
+                positionUpdateElapsedMs = safeUpdateElapsed,
             )
         } else {
             track
         }
-        PlaybackStateBus.updateLiveTrack(merged)
+        if (!hasFreshMediaSession) {
+            PlaybackStateBus.updateLiveTrack(merged)
+        }
         val settings = settingsRepo.settings.value
         if (merged.isPlaying && settings.autoConnectOverlay && autoConnectedSongKey != merged.songKey) {
             autoConnectedSongKey = merged.songKey
@@ -610,15 +625,29 @@ class MusicNotificationListenerService : NotificationListenerService(), Transpor
             albumArt = scaledArt,
         )
 
-        // Skip redundant emissions from watchdog ticks when playback state hasn't actually moved
-        val unchanged = sameSong && prevLive != null &&
-            prevLive.isPlaying == track.isPlaying &&
-            prevLive.playbackSpeed == track.playbackSpeed &&
-            prevLive.durationMs == track.durationMs &&
-            prevLive.positionUpdateElapsedMs == track.positionUpdateElapsedMs &&
-            kotlin.math.abs(prevLive.positionMs - track.positionMs) < 120L &&
-            (prevLive.albumArt != null) == (track.albumArt != null)
-        if (!unchanged) {
+        // Compare incoming position against the *interpolated* live clock (not the old anchor)
+        // with a tight 35ms tolerance so Spotify / YouTube Music delays never accumulate.
+        val prevInterpPos = if (prevLive != null && sameSong) {
+            PlaybackStateBus.interpolatedPositionMs(prevLive)
+        } else {
+            -1L
+        }
+        val incomingInterpPos = PlaybackStateBus.interpolatedPositionMs(track)
+        val shouldUpdate = prevLive == null || com.example.data.LyricsSyncEngine.shouldAcceptOnlineClockUpdate(
+            sameSong = sameSong,
+            prevIsPlaying = prevLive.isPlaying,
+            prevSpeed = prevLive.playbackSpeed,
+            prevDurationMs = prevLive.durationMs,
+            prevHasArt = prevLive.albumArt != null,
+            prevInterpolatedPosMs = prevInterpPos,
+            nextIsPlaying = track.isPlaying,
+            nextSpeed = track.playbackSpeed,
+            nextDurationMs = track.durationMs,
+            nextHasArt = track.albumArt != null,
+            nextPosMs = incomingInterpPos,
+            driftThresholdMs = 35L,
+        )
+        if (shouldUpdate) {
             PlaybackStateBus.updateLiveTrack(track)
         }
 

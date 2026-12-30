@@ -100,6 +100,7 @@ import com.example.ui.screens.LyricsTabScreen
 import com.example.ui.screens.OfflineTabScreen
 import com.example.ui.screens.OverlayTabScreen
 import com.example.ui.screens.SettingsTabScreen
+import com.example.ui.screens.TapSyncSheet
 import com.example.ui.theme.LocalStudioColors
 import com.example.ui.theme.LyriclyTheme
 
@@ -124,6 +125,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
     val overlaySubTab by vm.overlaySubTab.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val showEditSheet by vm.showEditLyricsSheet.collectAsStateWithLifecycle()
+    val showTapSyncSheet by vm.showTapSyncSheet.collectAsStateWithLifecycle()
     val clockPositionMs by vm.clockPositionMs.collectAsStateWithLifecycle()
     val toastMessage by vm.toastMessage.collectAsStateWithLifecycle()
     val onlineSearchResults by vm.onlineSearchResults.collectAsStateWithLifecycle()
@@ -327,6 +329,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                                 onOpenPlaylist = vm::openPlaylist,
                                 onToggleNowPlayingOverlay = vm::toggleNowPlayingOverlay,
                                 onUpdateSettings = vm::updateSettings,
+                                onOpenTapSync = vm::openTapSync,
                                 onRequestOverlayPermission = openOverlaySettings,
                                 onRequestNotificationListener = openNotificationListenerSettings,
                                 onRequestPostNotifications = requestPostNotifications,
@@ -443,6 +446,7 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                             onOpenPlaylist = vm::openPlaylist,
                             onToggleNowPlayingOverlay = vm::toggleNowPlayingOverlay,
                             onUpdateSettings = vm::updateSettings,
+                            onOpenTapSync = vm::openTapSync,
                             onRequestOverlayPermission = openOverlaySettings,
                             onRequestNotificationListener = openNotificationListenerSettings,
                             onRequestPostNotifications = requestPostNotifications,
@@ -491,6 +495,18 @@ fun LyriclyApp(vm: MainViewModel = viewModel()) {
                     onApplySearchResult = vm::applySearchResult,
                     onReadLyricsFile = vm::readOfflineLyricsFile,
                     onReset = vm::resetCurrentTrackLyrics,
+                )
+            }
+
+            if (showTapSyncSheet) {
+                TapSyncSheet(
+                    track = track,
+                    lyricsState = lyricsState,
+                    currentOffsetSec = settings.lyricsOffsetSec,
+                    clockPositionMs = clockPositionMs,
+                    strings = strings,
+                    onDismiss = vm::closeTapSync,
+                    onApplyOffset = vm::applyLyricsOffset,
                 )
             }
         }
@@ -831,6 +847,7 @@ private fun ActiveTabContent(
     onOpenPlaylist: (String?) -> Unit,
     onToggleNowPlayingOverlay: (Boolean) -> Unit,
     onUpdateSettings: ((com.example.data.OverlaySettings) -> com.example.data.OverlaySettings) -> Unit,
+    onOpenTapSync: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
     onRequestNotificationListener: () -> Unit,
     onRequestPostNotifications: () -> Unit,
@@ -862,6 +879,7 @@ private fun ActiveTabContent(
             strings = strings,
             searchQuery = searchQuery,
             onUpdateSettings = onUpdateSettings,
+            onOpenTapSync = onOpenTapSync,
         )
         StudioTab.OVERLAY -> OverlayTabScreen(
             settings = settings,

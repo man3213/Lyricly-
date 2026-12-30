@@ -35,6 +35,22 @@ enum class LyricAnimationStyle(val labelEn: String, val labelId: String, val sup
     FLOAT_FADE("Float Fade", "Melayang Halus", supportsRandomPos = true),
     TYPEWRITER("Typewriter", "Mesin Tik", supportsRandomPos = false),
     BOUNCE_WAVE("Bounce Wave", "Gelombang Pantul", supportsRandomPos = false),
+    // Clean & Modern (5)
+    KARAOKE_WIPE("Karaoke Wipe", "Sapuan Karaoke", supportsRandomPos = false),
+    FROSTED_GLASS_PILL("Frosted Glass", "Kaca Buram", supportsRandomPos = false),
+    MINIMAL_UNDERLINE("Minimal Underline", "Garis Bawah Tipis", supportsRandomPos = false),
+    EDITORIAL_HIGHLIGHT("Editorial Highlight", "Stabilo Editorial", supportsRandomPos = false),
+    FOCUS_BLUR_REVEAL("Focus Blur", "Fokus Buram Halus", supportsRandomPos = false),
+    // Atmospheric Aesthetic (2)
+    RAINDROP_GLASS("Raindrop Glass", "Tetesan Hujan", supportsRandomPos = true),
+    CHERRY_BLOSSOM("Cherry Blossom", "Kelopak Sakura", supportsRandomPos = true),
+    // Unique Motion & Transitions (6)
+    MIRROR_REFLECTION("Mirror Reflection", "Pantulan Cermin", supportsRandomPos = false),
+    FLIP_CARD_3D("Flip Card 3D", "Kartu Balik 3D", supportsRandomPos = false),
+    CINEMA_SUBTITLE("Cinema Subtitle", "Subtitle Bioskop", supportsRandomPos = false),
+    ELASTIC_SNAP("Elastic Snap", "Pegas Elastis", supportsRandomPos = true),
+    LIQUID_WAVE("Liquid Wave", "Gelombang Cair", supportsRandomPos = false),
+    SPLIT_CURTAIN("Split Curtain", "Tirai Tengah", supportsRandomPos = false),
 }
 
 enum class IdleMotionStyle(val labelEn: String, val labelId: String) {

@@ -37,6 +37,9 @@ object PlaybackStateBus {
     private val _offlinePlayback = MutableStateFlow(OfflinePlaybackInfo())
     val offlinePlayback: StateFlow<OfflinePlaybackInfo> = _offlinePlayback.asStateFlow()
 
+    private val _pendingOpenTapSync = MutableStateFlow(false)
+    val pendingOpenTapSync: StateFlow<Boolean> = _pendingOpenTapSync.asStateFlow()
+
     @Volatile
     private var transportController: TransportController? = null
 
@@ -60,6 +63,14 @@ object PlaybackStateBus {
 
     fun setOverlayServiceRunning(running: Boolean) {
         _isOverlayServiceRunning.value = running
+    }
+
+    fun requestOpenTapSync() {
+        _pendingOpenTapSync.value = true
+    }
+
+    fun consumeOpenTapSync() {
+        _pendingOpenTapSync.value = false
     }
 
     fun setListenerConnected(connected: Boolean) {

@@ -113,15 +113,38 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `animation catalog keeps 1 graffiti 1 cartoon plus snow blizzard and dark moon`() {
-        val names = com.example.data.LyricAnimationStyle.entries.map { it.name }.toSet()
-        assertEquals(10, names.size)
+    fun `animation catalog keeps existing 10 plus 13 new clean and kinetic styles`() {
+        val entries = com.example.data.LyricAnimationStyle.entries
+        val names = entries.map { it.name }.toSet()
+        assertEquals(23, names.size)
+        // Original styles preserved
         assertTrue(names.contains("GRAFFITI_SPRAY"))
         assertTrue(names.contains("COMIC_POP"))
         assertTrue(names.contains("SNOW_BLIZZARD"))
         assertTrue(names.contains("DARK_MOON_MONSTER"))
         assertFalse(names.contains("MARKER_TAG"))
         assertFalse(names.contains("STICKER_BOMB"))
+        // 13 new selected styles
+        val newStyles = listOf(
+            "KARAOKE_WIPE",
+            "FROSTED_GLASS_PILL",
+            "MINIMAL_UNDERLINE",
+            "EDITORIAL_HIGHLIGHT",
+            "FOCUS_BLUR_REVEAL",
+            "RAINDROP_GLASS",
+            "CHERRY_BLOSSOM",
+            "MIRROR_REFLECTION",
+            "FLIP_CARD_3D",
+            "CINEMA_SUBTITLE",
+            "ELASTIC_SNAP",
+            "LIQUID_WAVE",
+            "SPLIT_CURTAIN",
+        )
+        newStyles.forEach { assertTrue("Missing style $it", names.contains(it)) }
+        entries.forEach {
+            assertTrue("Empty EN label for ${it.name}", it.labelEn.isNotBlank())
+            assertTrue("Empty ID label for ${it.name}", it.labelId.isNotBlank())
+        }
     }
 
     @Test
@@ -236,5 +259,92 @@ class ExampleUnitTest {
         """.trimIndent()
         assertFalse(com.example.data.TrackNormalizer.isUsableLyric(stub))
         assertTrue(com.example.data.TrackNormalizer.isUsableLyric(real))
+    }
+
+    @Test
+    fun `base probe lead always covers line lead across tempos and speeds`() {
+        val sampleSongs = listOf(
+            """
+                [00:00.00]I wait alone in quiet rain
+                [00:06.00]Watching soft lights fade away
+                [00:12.50]Hold me still before the dawn
+            """.trimIndent(),
+            """
+                [00:00.00]Walking down the city street tonight
+                [00:02.80]Neon colors flashing bright and warm
+                [00:05.60]Every heartbeat calling out your name
+            """.trimIndent(),
+            """
+                [00:00.00]Run it up fast never looking back
+                [00:01.05]Heartbeat racing on the midnight track
+                [00:02.10]Flip the tempo catch the spark right now
+            """.trimIndent(),
+        )
+        val speeds = listOf(0.75f, 1.0f, 1.5f)
+        for (lrc in sampleSongs) {
+            val lines = LrcParser.parse(lrc)
+            val tempo = LyricsSyncEngine.computeSongTempo(lines)
+            for (spd in speeds) {
+                val probe = LyricsSyncEngine.computeBaseProbeLeadMs(tempo, spd)
+                val profile = LyricsSyncEngine.computeLineTimingProfile(
+                    line = lines[0],
+                    nextLineStartMs = lines[1].startMs,
+                    words = lines[0].words,
+                    songTempo = tempo,
+                    playbackSpeed = spd,
+                )
+                assertTrue(
+                    "Probe lead ($probe) must be >= line lead (${profile.lineLeadMs}) at speed=$spd",
+                    probe >= profile.lineLeadMs,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `online clock filter accepts 40ms drift and ignores tiny 15ms jitter`() {
+        val accept = LyricsSyncEngine.shouldAcceptOnlineClockUpdate(
+            sameSong = true,
+            prevIsPlaying = true,
+            prevSpeed = 1f,
+            prevDurationMs = 180_000L,
+            prevHasArt = true,
+            prevInterpolatedPosMs = 10_000L,
+            nextIsPlaying = true,
+            nextSpeed = 1f,
+            nextDurationMs = 180_000L,
+            nextHasArt = true,
+            nextPosMs = 10_040L,
+        )
+        val ignore = LyricsSyncEngine.shouldAcceptOnlineClockUpdate(
+            sameSong = true,
+            prevIsPlaying = true,
+            prevSpeed = 1f,
+            prevDurationMs = 180_000L,
+            prevHasArt = true,
+            prevInterpolatedPosMs = 10_000L,
+            nextIsPlaying = true,
+            nextSpeed = 1f,
+            nextDurationMs = 180_000L,
+            nextHasArt = true,
+            nextPosMs = 10_015L,
+        )
+        assertTrue(accept)
+        assertFalse(ignore)
+    }
+
+    @Test
+    fun `tap sync offset calculation and outlier filtering match expected sign`() {
+        // Vocal sang line timestamped at 12.50s when raw audio clock read 12.15s -> show lyrics +0.35s earlier
+        assertEquals(0.35f, LyricsSyncEngine.computeTapOffsetSec(12_500L, 12_150L), 0.001f)
+        // Lyrics appeared too early: vocal sang 12.50s when clock read 12.80s -> -0.30s
+        assertEquals(-0.30f, LyricsSyncEngine.computeTapOffsetSec(12_500L, 12_800L), 0.001f)
+        // Clamp and round to 0.05s increments
+        assertEquals(5.0f, LyricsSyncEngine.roundOffsetSec(7.42f), 0.001f)
+        assertEquals(-5.0f, LyricsSyncEngine.roundOffsetSec(-6.11f), 0.001f)
+        assertEquals(0.25f, LyricsSyncEngine.roundOffsetSec(0.24f), 0.001f)
+        // Reject one wild mis-tap outlier among 3 samples
+        val avg = LyricsSyncEngine.computeAverageTapOffsetSec(listOf(0.35f, 0.40f, 2.50f))
+        assertEquals(0.40f, avg, 0.01f)
     }
 }

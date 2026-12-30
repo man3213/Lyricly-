@@ -220,25 +220,25 @@ object LyricsSyncEngine {
 
         when {
             isFast -> {
-                baseLineLead = 55f
-                baseWordLookahead = (msPerWord * 0.22f).coerceIn(22f, 68f)
-                baseWordEnter = (msPerWord * 0.42f).coerceIn(42f, 92f)
-                baseWordExit = (msPerWord * 0.34f).coerceIn(38f, 82f)
-                baseLineEnter = 90f
+                baseLineLead = 96f
+                baseWordLookahead = (msPerWord * 0.28f).coerceIn(38f, 74f)
+                baseWordEnter = (msPerWord * 0.30f).coerceIn(32f, 76f)
+                baseWordExit = (msPerWord * 0.26f).coerceIn(28f, 64f)
+                baseLineEnter = 60f
             }
             isSlow -> {
-                baseLineLead = 65f
-                baseWordLookahead = (msPerWord * 0.10f).coerceIn(42f, 88f)
-                baseWordEnter = 160f
-                baseWordExit = 145f
-                baseLineEnter = 195f
+                baseLineLead = 112f
+                baseWordLookahead = (msPerWord * 0.14f).coerceIn(58f, 118f)
+                baseWordEnter = 105f
+                baseWordExit = 95f
+                baseLineEnter = 120f
             }
             else -> {
-                baseLineLead = 82f
-                baseWordLookahead = (msPerWord * 0.17f).coerceIn(42f, 98f)
-                baseWordEnter = (msPerWord * 0.38f).coerceIn(72f, 128f)
-                baseWordExit = (msPerWord * 0.32f).coerceIn(60f, 118f)
-                baseLineEnter = 132f
+                baseLineLead = 118f
+                baseWordLookahead = (msPerWord * 0.22f).coerceIn(60f, 118f)
+                baseWordEnter = (msPerWord * 0.28f).coerceIn(48f, 88f)
+                baseWordExit = (msPerWord * 0.24f).coerceIn(42f, 82f)
+                baseLineEnter = 82f
             }
         }
 
@@ -247,19 +247,91 @@ object LyricsSyncEngine {
         return LineTimingProfile(
             activeDurationMs = activeDur,
             msPerWord = msPerWord,
-            lineLeadMs = (baseLineLead * safeSpeed).toLong().coerceIn(30L, 140L),
-            wordLookaheadMs = (baseWordLookahead * safeSpeed).toLong().coerceIn(20L, 130L),
-            wordEnterMs = (baseWordEnter * invSpeed).toLong().coerceIn(35L, 220L),
-            wordExitMs = (baseWordExit * invSpeed).toLong().coerceIn(32L, 200L),
-            lineEnterMs = (baseLineEnter * invSpeed).toLong().coerceIn(65L, 260L),
+            lineLeadMs = (baseLineLead * safeSpeed).toLong().coerceIn(50L, 190L),
+            wordLookaheadMs = (baseWordLookahead * safeSpeed).toLong().coerceIn(30L, 150L),
+            wordEnterMs = (baseWordEnter * invSpeed).toLong().coerceIn(26L, 160L),
+            wordExitMs = (baseWordExit * invSpeed).toLong().coerceIn(24L, 145L),
+            lineEnterMs = (baseLineEnter * invSpeed).toLong().coerceIn(45L, 180L),
             isSlowLine = isSlow,
             isFastLine = isFast,
         )
     }
 
     /**
+     * Initial line-probe lead used before refining per-line timing.
+     * Guaranteed to be >= every tempo's [LineTimingProfile.lineLeadMs] so a line
+     * never misses its transition by one tick on medium/slow tempo switches.
+     */
+    fun computeBaseProbeLeadMs(songTempo: SongTempoProfile, playbackSpeed: Float): Long {
+        val safeSpeed = playbackSpeed.takeIf { it in 0.25f..4f } ?: 1f
+        val maxLineLead = when {
+            songTempo.isFastSong -> 108f
+            songTempo.isSlowSong -> 122f
+            else -> 126f
+        }
+        return (maxLineLead * safeSpeed).toLong().coerceIn(60L, 200L)
+    }
+
+    /**
+     * Determines whether a new online MediaSession snapshot meaningfully corrects the active clock.
+     * Compares incoming position against the *interpolated* live position (not the old anchor)
+     * with a tight 35ms tolerance so Spotify / YouTube Music delays never accumulate.
+     */
+    fun shouldAcceptOnlineClockUpdate(
+        sameSong: Boolean,
+        prevIsPlaying: Boolean,
+        prevSpeed: Float,
+        prevDurationMs: Long,
+        prevHasArt: Boolean,
+        prevInterpolatedPosMs: Long,
+        nextIsPlaying: Boolean,
+        nextSpeed: Float,
+        nextDurationMs: Long,
+        nextHasArt: Boolean,
+        nextPosMs: Long,
+        driftThresholdMs: Long = 35L,
+    ): Boolean {
+        if (!sameSong) return true
+        if (prevIsPlaying != nextIsPlaying) return true
+        if (abs(prevSpeed - nextSpeed) > 0.01f) return true
+        if (prevDurationMs != nextDurationMs) return true
+        if (prevHasArt != nextHasArt) return true
+        return abs(nextPosMs - prevInterpolatedPosMs) >= driftThresholdMs
+    }
+
+    /** Rounds and clamps the global lyrics offset in seconds to clean 0.05s increments within [-5s, +5s]. */
+    fun roundOffsetSec(offsetSec: Float): Float {
+        val clamped = offsetSec.coerceIn(-5f, 5f)
+        return kotlin.math.round(clamped * 20f) / 20f
+    }
+
+    /**
+     * Computes the global offset (in seconds) needed so [targetLineStartMs] appears
+     * right when the user tapped at [rawAudioPosMs] (positive = show lyrics earlier).
+     */
+    fun computeTapOffsetSec(targetLineStartMs: Long, rawAudioPosMs: Long): Float {
+        val deltaSec = (targetLineStartMs - rawAudioPosMs).toFloat() / 1000f
+        return roundOffsetSec(deltaSec)
+    }
+
+    /**
+     * Averages up to the latest Tap Sync samples, rejecting obvious accidental outliers
+     * (> 0.9s from median when 3 samples exist) so calibration stays rock-solid.
+     */
+    fun computeAverageTapOffsetSec(samplesSec: List<Float>): Float {
+        if (samplesSec.isEmpty()) return 0f
+        val recent = samplesSec.takeLast(3)
+        if (recent.size == 1) return roundOffsetSec(recent[0])
+        if (recent.size == 2) return roundOffsetSec((recent[0] + recent[1]) / 2f)
+        val sorted = recent.sorted()
+        val median = sorted[1]
+        val filtered = sorted.filter { abs(it - median) <= 0.90f }.ifEmpty { listOf(median) }
+        return roundOffsetSec(filtered.average().toFloat())
+    }
+
+    /**
      * Computes exact typewriter character count locked to the vocal progress of either the
-     * full line or the current single word, finishing cleanly at 92% of the singing window
+     * full line or the current single word, finishing cleanly at 90% of the singing window
      * so users never feel the text is lagging behind fast or slow vocals.
      */
     fun computeTypewriterText(

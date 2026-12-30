@@ -52,6 +52,7 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     private var previewMessageOverride: String? = null
 
     private val specialEffects = LyricsSpecialEffects(context)
+    private val cleanEffects = CleanLyricsEffectsRenderer()
     private val camera = Camera()
     private val cameraMatrix = Matrix()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -226,12 +227,8 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
         }
 
         val playbackSpeed = currentLive.playbackSpeed.takeIf { it in 0.25f..4f } ?: 1f
-        // Fast initial line probe with speed-scaled base lead
-        val baseProbeLeadMs = (when {
-            cachedSongTempo.isFastSong -> 55f
-            cachedSongTempo.isSlowSong -> 65f
-            else -> 78f
-        } * playbackSpeed).toLong().coerceIn(30L, 130L)
+        // Fast initial line probe guaranteed >= lineTiming.lineLeadMs so transitions never lag 1 tick
+        val baseProbeLeadMs = LyricsSyncEngine.computeBaseProbeLeadMs(cachedSongTempo, playbackSpeed)
         val rawIdx = LrcParser.findActiveLineIndex(lines, effectivePosMs + baseProbeLeadMs).coerceIn(0, lines.lastIndex)
         val probeLine = lines[rawIdx]
         val probeNextStart = lines.getOrNull(rawIdx + 1)?.startMs
@@ -544,6 +541,48 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             LyricAnimationStyle.FLOAT_FADE -> {
                 drawFloatFade(canvas, activeLine, lineWords, activeWordIdx, revealPosMs, cx, cy, density, accentColor, baseAlpha, maxContentW, align, singleWordMode, useNonLatinFallback, typewriterOn)
             }
+            LyricAnimationStyle.KARAOKE_WIPE,
+            LyricAnimationStyle.FROSTED_GLASS_PILL,
+            LyricAnimationStyle.MINIMAL_UNDERLINE,
+            LyricAnimationStyle.EDITORIAL_HIGHLIGHT,
+            LyricAnimationStyle.FOCUS_BLUR_REVEAL,
+            LyricAnimationStyle.RAINDROP_GLASS,
+            LyricAnimationStyle.CHERRY_BLOSSOM,
+            LyricAnimationStyle.MIRROR_REFLECTION,
+            LyricAnimationStyle.FLIP_CARD_3D,
+            LyricAnimationStyle.CINEMA_SUBTITLE,
+            LyricAnimationStyle.ELASTIC_SNAP,
+            LyricAnimationStyle.LIQUID_WAVE,
+            LyricAnimationStyle.SPLIT_CURTAIN -> {
+                cleanEffects.draw(
+                    style = settings.animationStyle,
+                    canvas = canvas,
+                    activeLine = activeLine,
+                    words = lineWords,
+                    activeWordIdx = activeWordIdx,
+                    fullTargetText = fullTargetText,
+                    displayText = displayText,
+                    lineProgress = lineProgress,
+                    lineEnterFrac = lineEnterFrac,
+                    wordEnterFrac = wordEnterFrac,
+                    textPaint = textPaint,
+                    fontSizeSp = settings.fontSizeSp,
+                    viewW = width.toFloat(),
+                    viewH = height.toFloat(),
+                    cx = cx,
+                    cy = cy,
+                    maxContentW = maxContentW,
+                    density = density,
+                    accentColor = accentColor,
+                    baseAlpha = baseAlpha,
+                    elapsedSec = elapsedSec,
+                    align = align,
+                    singleWordMode = singleWordMode,
+                    wordByWord = settings.wordByWord,
+                    typewriterOn = typewriterOn,
+                    useNonLatinFallback = useNonLatinFallback,
+                )
+            }
         }
 
         if (settings.showWatermark && settings.watermarkText.isNotBlank()) {
@@ -561,7 +600,8 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
             settings.animationStyle == LyricAnimationStyle.GRAFFITI_SPRAY ||
                 settings.animationStyle == LyricAnimationStyle.COMIC_POP ||
                 settings.animationStyle == LyricAnimationStyle.SNOW_BLIZZARD ||
-                settings.animationStyle == LyricAnimationStyle.DARK_MOON_MONSTER
+                settings.animationStyle == LyricAnimationStyle.DARK_MOON_MONSTER ||
+                cleanEffects.hasAmbientBackdrop(settings.animationStyle)
             )
         val shouldAnimate = currentLive.isPlaying ||
             hasAmbientBackdrop ||
@@ -1237,20 +1277,26 @@ class Lyrics3DOverlayView(context: Context) : View(context) {
     }
 
     private fun scheduleNextFrame(nowElapsed: Long, isPlaying: Boolean) {
-        // Strict ~60fps cap even on 120Hz/144Hz gaming screens for minimal RAM/GPU/battery usage.
-        // When paused with no active animation, drop to a gentle 350ms check to leave full CPU/GPU to games.
+        // When actively playing in 60fps mode, align directly to Choreographer VSync to avoid timer drift.
+        // On high-refresh screens (120Hz+), throttle frames back to ~60Hz if drawn < 13ms ago.
+        // When paused with no active animation, drop to a gentle 350ms check to save RAM/battery in games.
+        if (isPlaying && settings.tornNotes60Fps) {
+            val sinceLast = nowElapsed - lastFrameDrawMs
+            lastFrameDrawMs = nowElapsed
+            if (sinceLast in 0L..12L) {
+                postInvalidateDelayed(16L - sinceLast)
+            } else {
+                postInvalidateOnAnimation()
+            }
+            return
+        }
         val targetInterval = when {
             !isPlaying && !repositionMode -> 350L
-            settings.tornNotes60Fps -> 16L
             else -> 33L
         }
         val elapsed = nowElapsed - lastFrameDrawMs
         val delayMs = (targetInterval - elapsed).coerceAtLeast(
-            when {
-                !isPlaying && !repositionMode -> 240L
-                settings.tornNotes60Fps -> 14L
-                else -> 28L
-            },
+            if (!isPlaying && !repositionMode) 240L else 26L,
         )
         lastFrameDrawMs = nowElapsed
         postInvalidateDelayed(delayMs)
